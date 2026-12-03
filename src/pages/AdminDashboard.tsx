@@ -166,7 +166,7 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
     if (previous && previous.stateKey === stateKey && previous.search !== search) return;
 
     if (tab === 'statistics' && searchParams.get('tab') === 'statistics') {
-      for (const key of ['group', 'grade', 'rank', 'award', 'sort']) {
+      for (const key of ['view', 'group', 'grade', 'rank', 'award', 'sort']) {
         const value = searchParams.get(key);
         if (value) params.set(key, value);
       }

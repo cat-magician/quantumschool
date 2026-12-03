@@ -25,14 +25,26 @@ export type JournalEntry = { student: GradebookRow; place: number | null };
 const byName = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
 export function defaultJournalGroup(groups: GradebookGroup[]) {
-  return groups.find((group) => group.groupType === 'teacher' && group.rows.length > 0)
-    ?? groups.find((group) => group.rows.length > 0)
-    ?? groups[0];
+  const teachingGroups = groups.filter((group) => group.groupType === 'teacher');
+  return teachingGroups.find((group) => group.rows.length > 0)
+    ?? (groups.some((group) => group.rows.length > 0) ? undefined : teachingGroups[0]);
 }
 
 export function metricValue(row: GradebookRow, metric: Metric, award: string): number | null {
   if (metric === 'singleAward') return row.awards.find((item) => item.code === award)?.copies ?? 0;
   return row[metric];
+}
+
+// Ученики без учебной группы могут храниться в служебной группе или напрямую в списке зачисленных.
+export function groupsForJournal(groups: GradebookGroup[]): GradebookGroup[] {
+  const unassigned = groups.filter((group) => group.groupType !== 'teacher' && group.rows.length > 0);
+  if (!unassigned.length) return groups;
+  const name = 'Без учебной группы';
+  const pages = new Map(unassigned.flatMap((group) => group.pages.map((page) => [page.id, page] as const)));
+  return [...groups.filter((group) => group.groupType === 'teacher'), {
+    id: 'none', groupType: null, name, pages: [...pages.values()],
+    rows: unassigned.flatMap((group) => group.rows.map((row) => ({ ...row, groupName: name }))),
+  }];
 }
 
 export function summarizeGroup(group: GradebookGroup) {
@@ -59,7 +71,9 @@ export function studentJournal(
     const members = group.rows.filter((row) => !grade || row.grade === grade);
     students.push(...members);
     if (!ranking && (members.length || (groupId && !grade))) {
-      for (const page of group.pages) pages.set(page.id, page);
+      for (const page of group.pages) {
+        if (!grade || members.some((row) => row.workByPage.has(page.id))) pages.set(page.id, page);
+      }
     }
   }
   const dateOrder = (page: GradebookPage) => page.due_at ? Date.parse(page.due_at) : Infinity;

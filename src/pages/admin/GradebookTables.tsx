@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { Medal, X } from 'lucide-react';
 import { useTouchScrollLock } from '../../hooks/useTouchScrollLock';
 import { metricLabels, metricValue, summarizeGroup, type JournalEntry, type Metric, type SortKey } from '../../lib/gradebookView';
 import type { GradebookGroup, GradebookPage, GradebookRow } from '../../lib/homeworkGradebook';
@@ -30,12 +30,18 @@ function HomeworkResult({ entry }: { entry: HomeworkPageProgress | undefined }) 
 
 type Sorting = { sortKey: SortKey; descending: boolean; onSort: (key: SortKey) => void };
 
+function AwardsLabel() {
+  return <><Medal size={18} aria-hidden="true" className="inline-block align-middle text-amber-300" />
+    <span className="sr-only">{metricLabels.awardCopies}</span></>;
+}
+
 function SortHeader({ column, sorting }: { column: SortKey; sorting: Sorting }) {
   const active = column === sorting.sortKey;
   const label = column === 'name' ? 'Ученик' : metricLabels[column];
   return <th scope="col" className="gradebook-sort-head" aria-sort={active ? (sorting.descending ? 'descending' : 'ascending') : undefined}>
     <button type="button" onClick={() => sorting.onSort(column)} aria-description="Сортировка строк" title={`Сортировать по столбцу «${label}»`}>
-      <span>{label}</span>{column === 'average' && <small className="gradebook-subhead">из 10</small>}
+      <span>{column === 'awardCopies' ? <AwardsLabel /> : label}</span>
+      {column === 'average' && <small className="gradebook-subhead">из 10</small>}
     </button>
   </th>;
 }
@@ -60,26 +66,32 @@ export function HomeworkRegister({ title, entries, pages, showGroup, sorting, on
     <caption className="sr-only">{title}. Домашние задания учеников</caption>
     <colgroup>
       <col className="gradebook-name-col" />
+      <col className="gradebook-average-col" />
+      <col className="gradebook-awards-col" />
       {pages.length > 0 && <col span={pages.length} />}
-      <col span={2} className="gradebook-total-col" />
+      <col className="gradebook-total-col" />
     </colgroup>
     <thead><tr>
       <SortHeader column="name" sorting={sorting} />
+      <SortHeader column="average" sorting={sorting} />
+      <SortHeader column="awardCopies" sorting={sorting} />
       {pages.map((page) => <th scope="col" className="gradebook-work" key={page.id}>
         {page.title || 'Без названия'}
         {page.due_at && <small className="gradebook-subhead">до <time dateTime={page.due_at} title={formatDueDate(page.due_at, 'school')}>{deadline.format(new Date(page.due_at))}</time></small>}
       </th>)}
-      <SortHeader column="missing" sorting={sorting} /><SortHeader column="average" sorting={sorting} />
+      <SortHeader column="missing" sorting={sorting} />
     </tr></thead>
     <tbody>{entries.map(({ student }) => <tr key={student.id}>
       <th scope="row">
         <StudentName student={student} onOpen={onOpen}>
           {showGroup && <span className="gradebook-subhead">{student.groupName}</span>}
-          <span className="gradebook-subhead">Сдано {student.handedIn} из {student.workByPage.size}</span>
+          <span className="gradebook-subhead">Сдано {student.handedIn}/{student.workByPage.size}</span>
         </StudentName>
       </th>
+      <td className="gradebook-total">{score(student.average)}</td>
+      <td className="gradebook-total">{student.awardCopies}</td>
       {pages.map((page) => <td key={page.id} className="gradebook-work"><HomeworkResult entry={student.workByPage.get(page.id)} /></td>)}
-      <td className="gradebook-total">{student.missing}</td><td className="gradebook-total">{score(student.average)}</td>
+      <td className="gradebook-total">{student.missing}</td>
     </tr>)}</tbody>
   </table>;
 }
@@ -125,7 +137,8 @@ export function GroupOverview({ groups, onOpen }: { groups: GradebookGroup[]; on
     <caption className="sr-only">Сводка по группам</caption>
     <thead><tr>
       <th scope="col">Группа</th><th scope="col">Учеников</th><th scope="col">Сдано</th><th scope="col">Не сдано</th>
-      <th scope="col">На проверке</th><th scope="col">Ср. балл<small className="gradebook-subhead">из 10</small></th><th scope="col">Выдано наград</th>
+      <th scope="col">На проверке</th><th scope="col">Ср. балл<small className="gradebook-subhead">из 10</small></th>
+      <th scope="col" title={metricLabels.awardCopies}><AwardsLabel /></th>
     </tr></thead>
     <tbody>{summary.map(({ group, handedIn, missing, awaitingReview, average, awardCopies }) => <tr key={group.id}>
       <th scope="row"><button type="button" className="gradebook-student" onClick={() => onOpen(group.id)}><span className="gradebook-student-name">{group.name}</span></button></th>

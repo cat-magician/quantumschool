@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown, Loader2, Search } from 'lucide-react';
 import { pluralRu } from '../../lib/dateTimeInput';
 import { loadHomeworkGradebook, type GradebookData } from '../../lib/homeworkGradebook';
-import { defaultJournalGroup, metricLabels, rankings, studentJournal, type Metric, type SortKey } from '../../lib/gradebookView';
+import { defaultJournalGroup, groupsForJournal, metricLabels, rankings, studentJournal, type Metric, type SortKey } from '../../lib/gradebookView';
 import { textMatches } from '../../lib/listFilters';
 import { sortGradeLabels } from '../../lib/progressUtils';
 import { GroupOverview, HomeworkRegister, StudentRanking, StudentStatisticsDialog } from './GradebookTables';
@@ -73,49 +73,55 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
     };
   }, [userId, isSuperAdmin, attempt]);
 
-  const grades = useMemo(() => sortGradeLabels([...new Set(data?.groups.flatMap((item) => item.rows.map((row) => row.grade)))]), [data]);
+  const groups = useMemo(() => groupsForJournal(data?.groups ?? []), [data]);
+  const overview = params.get('view') === 'groups';
+  const grades = useMemo(() => sortGradeLabels([...new Set(groups.flatMap((item) => item.rows.map((row) => row.grade)))]), [groups]);
   const grade = grades.find((item) => item === params.get('grade')) ?? '';
   const rank = rankings.find((option) => option.key === params.get('rank'));
   const requestedGroup = params.get('group');
-  const initialGroup = data && defaultJournalGroup(data.groups);
-  const explicitGroup = data?.groups.find((item) => item.id === requestedGroup);
-  // Старые ссылки на класс или рейтинг без group охватывают все доступные группы.
-  const group = explicitGroup ?? (requestedGroup !== ALL_GROUPS && !grade && !rank ? initialGroup : undefined);
+  const initialGroup = defaultJournalGroup(groups);
+  const explicitGroup = groups.find((item) => item.id === requestedGroup);
+  // Служебная группа «Зачисленные» хранит только часть потока. Её старые ссылки ведут на полный список.
+  const wholeCohort = requestedGroup === ALL_GROUPS || data?.groups.some((item) => item.id === requestedGroup && item.groupType === 'enrolled');
+  const group = wholeCohort ? undefined : explicitGroup ?? (!grade && !rank ? initialGroup : undefined);
   const groupId = group?.id;
+  const scopeId = groupId ?? ALL_GROUPS;
   useEffect(() => {
-    if (!groupId || requestedGroup === groupId || params.get('tab') !== 'statistics') return;
+    if (overview || !groups.length || requestedGroup === scopeId || params.get('tab') !== 'statistics') return;
     const next = new URLSearchParams(params);
-    next.set('group', groupId);
+    next.set('group', scopeId);
     setParams(next, { replace: true });
-  }, [groupId, requestedGroup, params, setParams]);
+  }, [overview, groups.length, scopeId, requestedGroup, params, setParams]);
 
   const groupGrades = useMemo(() => new Set(group?.rows.map((row) => row.grade)), [group]);
-  const canChooseWholeClass = group && data?.groups.some((item) => item.id !== group.id && item.rows.length > 0);
+  const canChooseWholeClass = group && groups.some((item) => item.id !== group.id && item.rows.length > 0);
   const awardRanking = rank?.key === 'awardCount' || rank?.key === 'awardCopies';
   const award = awardRanking ? data?.catalog.find((item) => item.code === params.get('award')) : undefined;
   const ranking: Metric | null = award ? 'singleAward' : rank?.key ?? null;
-  const overview = !group && !grade && !rank;
   const sortParam = params.get('sort') ?? 'name';
   const rawSortKey = sortParam.replace(/^-/, '');
   const sortKey: SortKey = Object.prototype.hasOwnProperty.call(metricLabels, rawSortKey) ? rawSortKey as Metric : 'name';
   const descending = sortParam === `-${sortKey}`;
-  const journal = useMemo(() => data && !overview
-    ? studentJournal(data.groups, groupId ?? '', grade, sortKey, descending, ranking, award?.code ?? '')
-    : { entries: [], pages: [] }, [data, overview, groupId, grade, sortKey, descending, ranking, award]);
+  const journal = useMemo(() => overview ? { entries: [], pages: [] }
+    : studentJournal(groups, groupId ?? '', grade, sortKey, descending, ranking, award?.code ?? ''),
+  [overview, groups, groupId, grade, sortKey, descending, ranking, award]);
   const entries = useMemo(() => journal.entries.filter(({ student }) => textMatches(query, [student.name, student.email])), [journal, query]);
   const selectedStudent = studentId && entries.find(({ student }) => student.id === studentId)?.student;
-  const scope = [group?.name, grade].filter(Boolean).join(' · ');
-  const title = award ? `Рейтинг по награде «${award.title}»` : rank ? `Рейтинг ${rank.label.toLowerCase()}` : scope || 'Сводка по группам';
-  const count = overview ? data?.groups.length ?? 0 : entries.length;
+  const cohortLabel = isSuperAdmin ? 'Весь поток' : 'Все мои ученики';
+  const scope = [group?.name, grade].filter(Boolean).join(' · ') || cohortLabel;
+  const title = overview ? 'Сводка по группам' : award ? `Рейтинг по награде «${award.title}»` : rank ? `Рейтинг ${rank.label.toLowerCase()}` : scope;
+  const count = overview ? groups.length : entries.length;
   const canReset = Boolean(query.trim() || grade || rank || rawSortKey !== 'name' || descending || groupId !== initialGroup?.id);
 
-  function changeParam(key: 'group' | 'grade' | 'rank' | 'award' | 'sort', value: string, scopeId = groupId ?? ALL_GROUPS) {
+  function changeParam(key: 'group' | 'grade' | 'rank' | 'award' | 'sort', value: string, nextScope = scopeId) {
     const next = new URLSearchParams(params);
-    next.set('group', scopeId);
+    next.set('group', nextScope);
     if (value) next.set(key, value);
     else next.delete(key);
-    if (key === 'group' && value !== ALL_GROUPS && grade) {
-      const target = data?.groups.find((item) => item.id === value);
+    if (key === 'group' && value === ALL_GROUPS) {
+      for (const filter of ['grade', 'rank', 'award']) next.delete(filter);
+    } else if (key === 'group' && grade) {
+      const target = groups.find((item) => item.id === value);
       if (!target?.rows.some((row) => row.grade === grade)) next.delete('grade');
     }
     if (key === 'rank' && value !== 'awardCount' && value !== 'awardCopies') next.delete('award');
@@ -138,10 +144,30 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
     if (initialGroup) next.set('group', initialGroup.id);
     setParams(next);
   }
+  function changeView(showOverview: boolean) {
+    if (showOverview === overview) return;
+    const next = new URLSearchParams(params);
+    if (showOverview) next.set('view', 'groups');
+    else next.delete('view');
+    setParams(next);
+  }
+  function openGroupJournal(id: string) {
+    const next = new URLSearchParams(params);
+    for (const key of ['view', 'grade', 'rank', 'award', 'sort']) next.delete(key);
+    next.set('group', id);
+    setQuery('');
+    setParams(next);
+  }
 
   return (
     <div className="min-w-0 space-y-4">
-      <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Журнал успеваемости</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Успеваемость</h2>
+        {groups.length > 0 && <div className="gradebook-views" role="group" aria-label="Представление статистики">
+          <button type="button" aria-pressed={!overview} onClick={() => changeView(false)}>Журнал учеников</button>
+          <button type="button" aria-pressed={overview} onClick={() => changeView(true)}>Сводка по группам</button>
+        </div>}
+      </div>
       {failed && <div role="alert" className="flex flex-wrap items-center gap-x-3 rounded-xl border border-amber-400/30 bg-slate-900 px-4 py-2 text-sm text-amber-200">
         {data ? 'Не удалось обновить журнал. Показаны последние загруженные данные.' : 'Не удалось загрузить журнал.'}
         <button type="button" className={actionClass} onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Повторить</button>
@@ -149,11 +175,11 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
       {!data && !failed && <p role="status" className="flex items-center gap-2 py-6 text-sm text-slate-400">
         <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" /> Загружаем журнал…
       </p>}
-      {data && data.groups.length > 0 && <>
-        <div className="gradebook-filters">
-          <GradebookSelect label="Группа" value={groupId ?? ALL_GROUPS} onChange={(v) => changeParam('group', v)}>
-            {data.groups.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            <option value={ALL_GROUPS}>Все группы</option>
+      {data && groups.length > 0 && <>
+        {!overview && <div className="gradebook-filters">
+          <GradebookSelect label="Группа" value={scopeId} onChange={(v) => changeParam('group', v)}>
+            <option value={ALL_GROUPS}>{cohortLabel}</option>
+            {groups.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </GradebookSelect>
           {grades.length > 0 && <GradebookSelect label="Класс" value={grade && `${group ? 'group' : 'all'}:${grade}`} onChange={chooseGrade}>
             <option value="">Все классы</option>
@@ -169,23 +195,23 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
           {awardRanking && <GradebookSelect label="Награда" value={award?.code ?? ''} onChange={(v) => changeParam('award', v)}>
             <option value="">Все награды</option>{data.catalog.map((item) => <option key={item.code} value={item.code}>{item.title}</option>)}
           </GradebookSelect>}
-          {!overview && <label className="gradebook-search relative min-w-0">
+          <label className="gradebook-search relative min-w-0">
             <span className="sr-only">Поиск ученика по имени или почте</span>
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input type="search" name="student-search" value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="Поиск…" className={`${fieldClass} pl-9 pr-3 placeholder:text-slate-400`} />
-          </label>}
+          </label>
           {canReset && <button type="button" className={actionClass} onClick={reset}>Сбросить фильтры</button>}
-        </div>
+        </div>}
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900">
           <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-3 sm:px-4">
-            <h3 id="gradebook-title" className="min-w-0 break-words text-base font-semibold text-white">{title}{rank && scope && ` · ${scope}`}</h3>
+            <h3 id="gradebook-title" className="min-w-0 break-words text-base font-semibold text-white">{title}{!overview && rank && ` · ${scope}`}</h3>
             <span className="text-sm text-slate-400 tabular-nums">{count} {pluralRu(count, overview ? ['группа','группы','групп'] : ['ученик','ученика','учеников'])}
               {!overview && !rank && ` · ${journal.pages.length} ${pluralRu(journal.pages.length, ['задание','задания','заданий'])}`}
             </span>
           </header>
-          {overview || entries.length > 0 ? <div key={JSON.stringify([groupId, grade, ranking, award?.code])} className="gradebook-scroll scrollbar-site" role="region" aria-labelledby="gradebook-title" tabIndex={0}>
-            {overview ? <GroupOverview groups={data.groups} onOpen={(id) => changeParam('group', id)} />
+          {overview || entries.length > 0 ? <div key={JSON.stringify([overview, groupId, grade, ranking, award?.code])} className="gradebook-scroll scrollbar-site" role="region" aria-labelledby="gradebook-title" tabIndex={0}>
+            {overview ? <GroupOverview groups={groups} onOpen={openGroupJournal} />
               : ranking ? <StudentRanking title={title} entries={entries} ranking={ranking} award={award?.code ?? ''} onOpen={setStudentId} />
               : <HomeworkRegister title={title} entries={entries} pages={journal.pages} showGroup={!group}
                   sorting={{ sortKey, descending, onSort: sortBy }} onOpen={setStudentId} />}
