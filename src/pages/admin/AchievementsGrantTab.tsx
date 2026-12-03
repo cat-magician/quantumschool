@@ -325,7 +325,7 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
       </div>
 
       {selectedDefinition && <AchievementRecipientsPanel definition={selectedDefinition} refreshKey={recipientsRefreshKey}
-        onCopiesRevoked={(userId) => {
+        onCopiesChanged={(userId) => {
           invalidateRecentAchievementImagesCache(userId);
           requestAchievementCheck();
           void refreshCounts(definitions);

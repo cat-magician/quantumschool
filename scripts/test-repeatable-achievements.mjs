@@ -113,6 +113,34 @@ try {
   await revoke(5,2,randomUUID(),batchId,'batch');
   await login(student);
   assert.equal((await notices()).at(-1).quantity,3);
+  const quickCode = 'quick';
+  await login(admin);
+  await grant([student], 1, levels, randomUUID(), quickCode);
+  await db.exec('RESET ROLE');
+  const getTemplate = async () => (await db.query('SELECT * FROM achievement_definitions WHERE code=$1',[quickCode])).rows[0];
+  const template = await getTemplate();
+  const quickId = (await db.query('SELECT id FROM achievements WHERE code=$1',[quickCode])).rows[0].id;
+  async function addOne(requestId = randomUUID(), target = quickCode) {
+    return (await db.query('SELECT public.grant_one_achievement_copy($1,$2,$3) AS result',
+      [target, quickId, requestId])).rows[0].result;
+  }
+  await login(student);
+  await assert.rejects(addOne(), /forbidden/);
+  await login(admin);
+  await assert.rejects(addOne(randomUUID(), 'system'), /недоступен/);
+  const once = randomUUID();
+  assert.equal((await addOne(once)).remaining,2);
+  assert.equal((await addOne(once)).remaining,2);
+  assert.equal((await addOne()).remaining,3);
+  await login(student);
+  const quickNotices = (await db.query('SELECT payload FROM achievement_level_notices WHERE code=$1 ORDER BY serial_no',[quickCode])).rows;
+  assert.deepEqual(quickNotices.map(r => [r.payload.level,r.payload.quantity]),[[1,1],[1,1],[2,1]]);
+  await login(admin);
+  await revoke(3,3,randomUUID(),quickId,quickCode);
+  await assert.rejects(addOne(), /Получатель изменился/);
+  await db.exec('RESET ROLE');
+  assert.deepEqual(await getTemplate(),template);
+  console.log('OK: quick grant only affects selected award, merges on third copy, and handles retries');
   console.log('OK: correction, downgrade 3 to 2, stale balances, independent notices, retry and full removal');
   console.log('OK: staff access, unique requests, multi-level grants, retroactive merges, legacy copy, private notices and acknowledgement');
 } finally { await db.close(); }

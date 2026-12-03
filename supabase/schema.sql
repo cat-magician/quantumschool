@@ -4337,6 +4337,28 @@ END;
 $$;
 REVOKE ALL ON FUNCTION private.record_award_merges(uuid, public.achievement_definitions, integer, integer, integer) FROM PUBLIC, anon, authenticated;
 
+CREATE OR REPLACE FUNCTION private.add_achievement_copies(
+  person uuid, definition public.achievement_definitions, quantity integer
+)
+RETURNS integer LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  total integer;
+BEGIN
+  INSERT INTO public.achievements (user_id, code, title, description, icon, copies, seen_at)
+    VALUES (person, definition.code, definition.title, definition.description, definition.code, quantity, now())
+  ON CONFLICT (user_id, code) DO UPDATE
+    SET copies = achievements.copies + excluded.copies, earned_at = now()
+  RETURNING copies INTO total;
+  IF NOT private.record_award_merges(person, definition, total - quantity, total, jsonb_array_length(definition.levels)) THEN
+    INSERT INTO public.achievement_level_notices(user_id, code, payload)
+    VALUES (person, definition.code, jsonb_build_object('title', definition.title, 'image_url', definition.image_url,
+      'level', 1, 'quantity', quantity, 'tier_end', total));
+  END IF;
+  RETURN total;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.add_achievement_copies(uuid, public.achievement_definitions, integer) FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.grant_repeatable_achievement(
   p_code text, p_title text, p_description text, p_hint text, p_image_url text,
   p_levels jsonb, p_recipient_ids uuid[], p_quantity integer, p_request_id uuid
@@ -4349,7 +4371,6 @@ DECLARE
   idx integer := 0;
   person uuid;
   held record;
-  total integer;
   awards integer := 0;
   result jsonb;
 BEGIN
@@ -4398,16 +4419,7 @@ BEGIN
   END IF;
   FOR person IN SELECT id FROM public.user_profiles WHERE id = ANY(p_recipient_ids)
     AND role IN ('student','admin','superadmin') ORDER BY id LOOP
-    INSERT INTO public.achievements (user_id, code, title, description, icon, copies, seen_at)
-      VALUES (person, p_code, definition.title, definition.description, p_code, p_quantity, now())
-    ON CONFLICT (user_id, code) DO UPDATE
-      SET copies = achievements.copies + excluded.copies, earned_at = now()
-    RETURNING copies INTO total;
-    IF NOT private.record_award_merges(person, definition, total - p_quantity, total, idx) THEN
-      INSERT INTO public.achievement_level_notices(user_id, code, payload)
-      VALUES (person, p_code, jsonb_build_object('title', definition.title, 'image_url', definition.image_url,
-        'level', 1, 'quantity', p_quantity, 'tier_end', total));
-    END IF;
+    PERFORM private.add_achievement_copies(person, definition, p_quantity);
     awards := awards + 1;
   END LOOP;
   result := jsonb_build_object('ok', true, 'awarded', awards);
@@ -4429,6 +4441,47 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.mark_achievements_seen(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.mark_achievements_seen(uuid[]) TO authenticated;
+-- Quick grant from a recipient row. Read the current template under the same
+-- lock as grant/revoke so a click cannot overwrite another admin's edits.
+CREATE OR REPLACE FUNCTION public.grant_one_achievement_copy(
+  p_code text, p_award_id uuid, p_request_id uuid
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  definition public.achievement_definitions;
+  person uuid;
+  total integer;
+  result jsonb;
+BEGIN
+  IF NOT private.is_staff() THEN RAISE EXCEPTION 'forbidden'; END IF;
+  IF p_code IS NULL OR p_award_id IS NULL OR p_request_id IS NULL THEN
+    RAISE EXCEPTION 'Укажите награду и получателя';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_request_id::text, 0));
+  SELECT r.result INTO result FROM private.repeat_award_requests r
+    WHERE actor = auth.uid() AND request_id = p_request_id;
+  IF FOUND THEN
+    IF result->>'added_to' IS DISTINCT FROM p_award_id::text THEN
+      RAISE EXCEPTION 'Этот запрос уже выполнен с другими параметрами';
+    END IF;
+    RETURN result;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_code, 1));
+  SELECT * INTO definition FROM public.achievement_definitions
+    WHERE code = p_code AND is_active AND repeatable AND NOT is_system AND code <> 'no_tails' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Шаблон недоступен'; END IF;
+  SELECT a.user_id INTO person FROM public.achievements a JOIN public.user_profiles p ON p.id = a.user_id
+    WHERE a.id = p_award_id AND a.code = p_code AND p.role IN ('student','admin','superadmin') FOR UPDATE OF a;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Получатель изменился. Обновите список'; END IF;
+  total := private.add_achievement_copies(person, definition, 1);
+  result := jsonb_build_object('ok', true, 'added_to', p_award_id, 'remaining', total, 'earned_at', now());
+  INSERT INTO private.repeat_award_requests VALUES (auth.uid(), p_request_id, result);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.grant_one_achievement_copy(text,uuid,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.grant_one_achievement_copy(text,uuid,uuid) TO authenticated;
+
 -- Reduce a recipient's balance in original copies. The row id and the displayed
 -- balance protect the preview from concurrent grants or another correction.
 CREATE OR REPLACE FUNCTION public.revoke_repeatable_copies(

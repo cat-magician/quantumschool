@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Users } from 'lucide-rea
 import { loadAchievementRecipients, type AchievementRecipient } from '../../lib/achievementApi';
 import type { AchievementDefinition, UserRole } from '../../lib/types';
 import { profileAccountLabel, profileDisplayName } from '../../lib/profileUtils';
-import RevokeAchievementCopies from './RevokeAchievementCopies';
+import AchievementCopyControls from './AchievementCopyControls';
 import UserAvatar from '../UserAvatar';
 
 const PAGE_SIZE = 50;
@@ -29,11 +29,11 @@ function earnedDate(iso: string): string {
 export default function AchievementRecipientsPanel({
   definition,
   refreshKey = 0,
-  onCopiesRevoked,
+  onCopiesChanged,
 }: {
   definition: AchievementDefinition;
   refreshKey?: number;
-  onCopiesRevoked?: (userId: string) => void;
+  onCopiesChanged?: (userId: string) => void;
 }) {
   const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -104,14 +104,14 @@ export default function AchievementRecipientsPanel({
                     {definition.repeatable && (
                       <div className="flex items-center text-xs text-violet-300">
                         <span className="tabular-nums" aria-live="polite">Копий · {copies}</span>
-                        {!definition.is_system && onCopiesRevoked && (
-                          <RevokeAchievementCopies code={definition.code} awardId={id} recipientName={name} copies={copies}
-                            onSaved={(remaining) => {
+                        {!definition.is_system && onCopiesChanged && (
+                          <AchievementCopyControls code={definition.code} awardId={id} recipientName={name} copies={copies}
+                            onSaved={(remaining, newEarnedAt) => {
                               if (remaining === 0) setRetry((value) => value + 1);
                               else setResult((state) => state.key !== key ? state : {
-                                ...state, items: state.items.map((row) => row.id === id ? { ...row, copies: remaining } : row),
+                                ...state, items: state.items.map((row) => row.id === id ? { ...row, copies: remaining, earnedAt: newEarnedAt ?? row.earnedAt } : row),
                               });
-                              onCopiesRevoked(userId);
+                              onCopiesChanged(userId);
                             }} />
                         )}
                       </div>
