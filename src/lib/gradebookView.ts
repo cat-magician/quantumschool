@@ -24,6 +24,12 @@ export type Ranking = (typeof rankings)[number]['key'];
 export type JournalEntry = { student: GradebookRow; place: number | null };
 const byName = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
+export function defaultJournalGroup(groups: GradebookGroup[]) {
+  return groups.find((group) => group.groupType === 'teacher' && group.rows.length > 0)
+    ?? groups.find((group) => group.rows.length > 0)
+    ?? groups[0];
+}
+
 export function metricValue(row: GradebookRow, metric: Metric, award: string): number | null {
   if (metric === 'singleAward') return row.awards.find((item) => item.code === award)?.copies ?? 0;
   return row[metric];

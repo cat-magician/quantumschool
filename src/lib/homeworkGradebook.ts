@@ -44,6 +44,7 @@ export type GradebookRow = {
 export type GradebookGroup = {
   id: string;
   name: string;
+  groupType: Group['group_type'] | null;
   pages: GradebookPage[];
   rows: GradebookRow[];
 };
@@ -116,7 +117,7 @@ function buildGradebook(
   }));
   const byGroup = new Map(sections.map((section) => [section.id, section]));
   const unassigned: GradebookGroup = {
-    id: 'none', name: 'Без группы', rows: [],
+    id: 'none', name: 'Без группы', groupType: null, rows: [],
     pages: pages.filter((page) => visibleToGroup(page.group_ids, null)),
   };
   const groupOf = new Map(members.map((member) => [member.user_id, member.group_id]));
