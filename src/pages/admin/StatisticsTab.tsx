@@ -616,7 +616,6 @@ function RankRow({
               {snapshot.groupName ?? 'Без группы'} · {snapshot.gradeLabel} · {snapshot.gradedCount}/{snapshot.totalPublished} ДЗ
               {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
             </span>
-            <AchievementBadgeStrip achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
           </div>
         </div>
         <div className="text-sm font-semibold text-blue-300 flex-shrink-0 tabular-nums">
@@ -626,6 +625,7 @@ function RankRow({
           className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
         />
       </button>
+      {!expanded && <AchievementBadgeStrip className="px-3 pb-2" achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />}
       {expanded && <StudentDetail snapshot={snapshot} variant="admin" />}
     </div>
   );
@@ -655,7 +655,6 @@ function TeacherStudentRow({
               {snapshot.gradedCount}/{snapshot.totalPublished} · {snapshot.progressPercent}%
               {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
             </span>
-            <AchievementBadgeStrip achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
           </div>
         </div>
         <div className="text-right flex-shrink-0">
@@ -665,6 +664,7 @@ function TeacherStudentRow({
           <div className="text-[10px] text-slate-600">средняя</div>
         </div>
       </button>
+      {!expanded && <AchievementBadgeStrip className="px-3 pb-2" achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />}
       {expanded && <StudentDetail snapshot={snapshot} variant="teacher" />}
     </div>
   );
@@ -686,10 +686,10 @@ function StudentDetail({
         ) : (
           <InlineStat label="ДЗ" value={`${snapshot.gradedCount}/${snapshot.totalPublished}`} />
         )}
-        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 ml-auto min-w-0">
+        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 w-full min-w-0">
           <AchievementBadgeStrip
             achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes}
-            size="sm"
+            size="md"
             showCounter
             wrap
           />

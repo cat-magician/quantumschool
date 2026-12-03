@@ -87,20 +87,30 @@ export function achievementImageSrc(imageUrl: string | null | undefined): string
   return publicAsset(url);
 }
 
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+
+export function achievementDate(iso?: string | null) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : dateFormat.format(date);
+}
+
 /** Остатки после обмена копий каждого уровня на следующий. */
 export function achievementStacks(definition: AchievementDefinition, total = 1) {
   const levels = definition.repeatable ? definition.levels ?? [] : [];
-  const stacks: { level: number; title: string; imageSrc: string | null; quantity: number }[] = [];
+  const stacks: { level: number; title: string; description: string; imageSrc: string | null; quantity: number }[] = [];
   let remaining = total;
   let title = definition.title;
+  let description = definition.description;
   let imageSrc = achievementImageSrc(definition.image_url);
   for (let index = 0; remaining > 0; index++) {
     const next = levels[index];
     const quantity = next ? remaining % next.threshold : remaining;
-    if (quantity > 0) stacks.push({ level: index + 1, title, imageSrc, quantity });
+    if (quantity > 0) stacks.push({ level: index + 1, title, description, imageSrc, quantity });
     if (!next) break;
     remaining = Math.floor(remaining / next.threshold);
     title = next.title;
+    description = next.description ?? '';
     imageSrc = achievementImageSrc(next.image_url);
   }
   return stacks.reverse();

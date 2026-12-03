@@ -239,6 +239,7 @@ export interface Achievement {
 /** Достижение из каталога: что показать в окне получения и в «Прогрессе». */
 export interface AchievementLevel {
   title: string;
+  description?: string;
   threshold: number;
   image_url: string;
 }

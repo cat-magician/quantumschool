@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Achievement, AchievementDefinition } from '../../lib/types';
 import {
   achievementImageSrc,
@@ -7,12 +8,12 @@ import {
 } from '../../lib/achievementUtils';
 import { useAchievementCatalog } from '../../hooks/useAchievementCatalog';
 import AchievementBadgeWithHint from './AchievementBadgeWithHint';
-import AchievementImage from './AchievementImage';
+import AchievementDetailDialog, { type AchievementDetail } from './AchievementDetailDialog';
 
 type BadgeSize = 'sm' | 'md' | 'lg';
 
 const BADGE_SIZE_CLASS: Record<BadgeSize, string> = {
-  sm: 'w-10 h-10',
+  sm: 'w-11 h-11',
   md: 'w-14 h-14',
   lg: 'w-[4.5rem] h-[4.5rem]',
 };
@@ -43,6 +44,7 @@ export default function AchievementBadgeStrip({
   wrap = false,
   className = '',
 }: Props) {
+  const [selected, setSelected] = useState<AchievementDetail | null>(null);
   const sharedCatalog = useAchievementCatalog();
   const definitions = catalog ?? sharedCatalog ?? [];
   const earned = new Set(earnedCodes);
@@ -50,7 +52,7 @@ export default function AchievementBadgeStrip({
 
   if (shown.length === 0 && !showCounter) return null;
 
-  const dates = showHints && userId ? earnedAchievementDates(achievements, userId) : null;
+  const dates = userId ? earnedAchievementDates(achievements, userId) : null;
 
   return (
     <div className={`${wrap ? 'flex flex-wrap' : 'inline-flex'} items-center gap-2 ${className}`}>
@@ -58,31 +60,20 @@ export default function AchievementBadgeStrip({
         const isEarned = earned.has(base.code);
         const row = isEarned && base.repeatable
           ? achievements.find((a) => a.user_id === userId && a.code === base.code) : undefined;
-        const stack = row && achievementStacks(base, row.copies)[0];
-        const definition = stack ? { ...base, title: `${stack.title} · Ур. ${stack.level} ×${stack.quantity}` } : base;
-        if (showHints) {
-          return (
-            <AchievementBadgeWithHint
-              key={definition.code}
-              definition={definition}
-              imageSrc={stack?.imageSrc}
-              earned={isEarned}
-              earnedAt={dates?.get(definition.code) ?? null}
-              sizeClass={BADGE_SIZE_CLASS[size]}
-            />
-          );
-        }
-        return (
-          <span key={definition.code} title={definition.title} className="shrink-0">
-            <AchievementImage
-              code={definition.code}
-              imageSrc={stack?.imageSrc ?? achievementImageSrc(definition.image_url)}
-              earned={isEarned}
-              className={`block ${BADGE_SIZE_CLASS[size]}`}
-            />
-          </span>
-        );
+        const stacks = row ? achievementStacks(base, row.copies) : [undefined];
+        return stacks.map((stack) => {
+          const item: AchievementDetail = {
+            code: base.code, earned: isEarned, earnedAt: dates?.get(base.code),
+            title: stack?.title ?? base.title,
+            description: stack ? stack.description : isEarned ? base.description : base.hint || base.description,
+            imageSrc: stack ? stack.imageSrc : achievementImageSrc(base.image_url),
+            level: stack?.level, quantity: stack?.quantity,
+          };
+          return <AchievementBadgeWithHint key={`${base.code}-${stack?.level ?? 1}`}
+            item={item} sizeClass={BADGE_SIZE_CLASS[size]} showHints={showHints} onOpen={() => setSelected(item)} />;
+        });
       })}
+      {selected && <AchievementDetailDialog item={selected} onClose={() => setSelected(null)} />}
       {showCounter && (
         <span className="text-[11px] text-slate-500 tabular-nums ml-0.5">
           {formatAchievementsProgress(earned.size, definitions.length)}

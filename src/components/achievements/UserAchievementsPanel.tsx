@@ -1,15 +1,11 @@
-import { ArrowRight, Loader2, Medal, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, ChevronRight, Loader2, Medal, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useUserAchievements, type UserAchievement } from '../../hooks/useUserAchievements';
 import AchievementImage from './AchievementImage';
 
-const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-
-function achievementDate(iso: string): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : dateFormat.format(date);
-}
+import { achievementDate } from '../../lib/achievementUtils';
+import AchievementDetailDialog from './AchievementDetailDialog';
 
 /** На главной — последние награды, в профиле — полная личная коллекция. */
 export default function UserAchievementsPanel({
@@ -37,6 +33,7 @@ export function UserAchievementsContent({
   refresh?: () => void;
   compact?: boolean;
 }) {
+  const [selected, setSelected] = useState<UserAchievement | null>(null);
   const visible = compact ? items.slice(0, 3) : items;
 
   return (
@@ -66,26 +63,29 @@ export function UserAchievementsContent({
           <p className="mt-1 text-xs leading-relaxed text-slate-500">Здесь появятся ваши персональные награды.</p>
         </div>
       ) : visible.length > 0 ? (
-        <ul className={compact ? 'space-y-2' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
+        <ul className="grid min-w-0 grid-cols-1 gap-2">
           {visible.map((item) => {
             const date = achievementDate(item.earnedAt);
             return (
-              <li key={item.id} className={`min-w-0 rounded-xl border border-white/5 bg-slate-950/40 ${compact ? 'flex items-start gap-3 p-3' : 'p-4'}`}>
-                <div className={`flex shrink-0 items-center justify-center rounded-xl bg-violet-500/5 ${compact ? 'h-14 w-14 p-1' : 'mb-3 h-20 w-20 p-1.5'}`}>
-                  <AchievementImage code={item.code} imageSrc={item.imageSrc} className="h-full w-full" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="break-words text-sm font-semibold leading-snug text-white">{item.title}</h3>
-                  {item.level && <p className="mt-1 text-xs text-violet-300">Уровень {item.level} · ×{item.quantity}</p>}
-                  {item.description && <p className={`mt-1 break-words text-xs leading-relaxed text-slate-400 ${compact ? 'line-clamp-2' : ''}`}>{item.description}</p>}
-                  {date && <time dateTime={item.earnedAt} className="mt-2 block text-[11px] text-slate-500">Получено {date}</time>}
-                </div>
+              <li key={item.id} className="min-w-0">
+                <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item)}
+                  className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-slate-950/40 p-3 text-left hover:border-violet-400/40 hover:bg-violet-500/5 focus-visible:ring-2 focus-visible:ring-violet-300 sm:gap-4">
+                  <AchievementImage code={item.code} imageSrc={item.imageSrc} className={`shrink-0 ${compact ? 'h-14 w-14' : 'h-16 w-16 sm:h-20 sm:w-20'}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words font-semibold leading-snug text-white">{item.title}</span>
+                    {item.level && <span className="mt-1 block text-xs text-violet-300">Уровень {item.level} · ×{item.quantity}</span>}
+                    {item.description && <span className="mt-1 line-clamp-2 break-words text-sm leading-relaxed text-slate-300">{item.description}</span>}
+                    {date && <time dateTime={item.earnedAt} className="mt-1 block text-xs text-slate-400">Получено {date}</time>}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                </button>
               </li>
             );
           })}
         </ul>
       ) : null}
 
+      {selected && <AchievementDetailDialog item={selected} onClose={() => setSelected(null)} />}
       {error && (
         <div role="status" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
           <p>{items.length > 0 ? 'Не удалось обновить достижения.' : 'Не удалось загрузить достижения.'}</p>

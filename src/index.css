@@ -600,20 +600,24 @@ a, button, label, summary, input, select, textarea, [role='button'] {
   }
 
   /* Нижний уровень сходится к центру до появления новой иллюстрации. */
+  .achv-merge-stage { container-type: inline-size; }
   .achv-merge-copy {
     position: absolute;
-    left: calc(50% - 24px);
-    top: calc(50% - 24px);
-    width: 48px;
-    height: 48px;
-    animation: achv-merge-copy 1.15s ease-in-out both;
+    inset: 0;
+    margin: auto;
+    width: var(--copy-size);
+    height: var(--copy-size);
+    animation: achv-merge-copy 1.65s ease-in-out both;
   }
   @keyframes achv-merge-copy {
-    0%, 35% { opacity: 1; transform: translate(var(--start-x), var(--start-y)) scale(1); }
+    0%, 50% { opacity: 1; transform: translate(var(--start-x), var(--start-y)) scale(1); }
     85%, 100% { opacity: 0; transform: translate(0, 0) scale(.3); }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .achv-float[data-merge] .achv-pop { animation-delay: 920ms; animation-fill-mode: both; }
+    .achv-merge-stage .achv-flash,
+    .achv-merge-stage .achv-ring,
+    .achv-merge-stage .achv-burst > span { animation-delay: 1380ms; }
+    .achv-float[data-merge] .achv-pop { animation-delay: 1380ms; animation-fill-mode: both; }
   }
   @media (prefers-reduced-motion: reduce) {
     .achv-merge-copy { display: none; }

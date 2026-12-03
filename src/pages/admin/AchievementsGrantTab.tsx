@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Check, Eye, ImagePlus, Loader2, Medal, Plus, RefreshCw, Sparkles, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Eye, Loader2, Medal, Plus, RefreshCw, Sparkles, Users, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
 import { useAppDialog } from '../../lib/AppDialogContext';
@@ -7,6 +7,7 @@ import { SearchableCheckboxList, type PickerRow } from '../../components/Searcha
 import { profileAccountLabel, profileDisplayName } from '../../lib/profileUtils';
 import type { AchievementDefinition, UserProfile, UserRole } from '../../lib/types';
 import UserAvatar from '../../components/UserAvatar';
+import AchievementImagePicker from '../../components/achievements/AchievementImagePicker';
 import AchievementLevelEditor, { type LevelDraft } from '../../components/achievements/AchievementLevelEditor';
 import AchievementImage from '../../components/achievements/AchievementImage';
 import AchievementUnlockDialog from '../../components/achievements/AchievementUnlockDialog';
@@ -14,7 +15,7 @@ import AchievementRecipientsPanel from '../../components/achievements/Achievemen
 import NoTailsAutomationSettings from '../../components/achievements/NoTailsAutomationSettings';
 import { achievementImageSrc, type AchievementUnlock } from '../../lib/achievementUtils';
 import { loadAchievementAwardCounts, loadAchievementCatalog, requestAchievementCheck, resetAchievementCatalogCache } from '../../lib/achievementApi';
-import { CONTENT_IMAGE_ACCEPT, uploadContentImage, validateContentImageInput } from '../../lib/contentImageUtils';
+import { uploadContentImage } from '../../lib/contentImageUtils';
 import { invalidateRecentAchievementImagesCache } from '../../hooks/useRecentAchievementImages';
 
 const ROLE_LABELS: Record<UserRole, string> = { student: 'Ученик', admin: 'Админ', superadmin: 'Суперадмин' };
@@ -128,15 +129,6 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
     setImageFile(null);
   };
 
-  const pickImage = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    const error = validateContentImageInput(file);
-    if (error) { toast(error, 'error'); return; }
-    setImageFile(file);
-  };
-
   const toggleRecipient = (id: string) => {
     if (!submitting) setSelectedIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
   };
@@ -175,7 +167,7 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
           url = uploaded.url;
           setLevels((draft) => draft.map((value, i) => i === index ? { ...value, image_url: url, file: undefined } : value));
         }
-        savedLevels.push({ title: level.title.trim(), threshold: level.threshold, image_url: url });
+        savedLevels.push({ title: level.title.trim(), description: level.description?.trim() ?? '', threshold: level.threshold, image_url: url });
       }
       const fields = {
         p_code: code,
@@ -306,11 +298,8 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
             <label className="block space-y-2"><span className="text-sm text-slate-300">Название</span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Например, «Вопрос науке»" maxLength={120} className={INPUT_CLASS} /></label>
             <label className="block space-y-2"><span className="text-sm text-slate-300">За что выдаётся</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Расскажите, чем отличился человек" rows={3} maxLength={600} className={`${INPUT_CLASS} resize-y`} /></label>
             <div className="space-y-2">
-              <span className="text-sm text-slate-300">Картинка награды</span>
-              <label className="flex items-center gap-3 rounded-xl border border-dashed border-violet-400/30 bg-violet-500/5 p-4 cursor-pointer hover:bg-violet-500/10 transition-colors focus-within:ring-2 focus-within:ring-violet-400">
-                <ImagePlus className="w-6 h-6 text-violet-300 shrink-0" /><span className="min-w-0"><span className="block text-sm font-medium text-violet-200 truncate">{imageFile?.name ?? (imageUrl ? 'Заменить картинку' : 'Загрузить картинку')}</span><span className="block text-xs text-slate-500 mt-1">PNG, JPG, WebP или GIF · до 5 МБ</span></span>
-                <input type="file" accept={CONTENT_IMAGE_ACCEPT} onChange={pickImage} className="sr-only" aria-label="Загрузить картинку награды" />
-              </label>
+              <AchievementImagePicker label="Картинка награды" imageSrc={imageSrc} file={imageFile}
+                onPick={setImageFile} onError={(message) => { if (message) toast(message, 'error'); }} />
               {imageSrc && <button type="button" onClick={() => { setImageFile(null); setImageUrl(''); }} className="text-xs text-slate-400 hover:text-rose-300">Убрать картинку</button>}
               <details className="text-xs text-slate-500"><summary className="cursor-pointer py-1 hover:text-slate-300">Или использовать ссылку</summary><input aria-label="Ссылка на картинку награды" value={imageUrl} onChange={(event) => { setImageFile(null); setImageUrl(event.target.value); }} placeholder="https://…" className={`${INPUT_CLASS} mt-2`} /></details>
             </div>

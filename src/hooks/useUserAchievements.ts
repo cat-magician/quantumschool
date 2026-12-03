@@ -75,7 +75,7 @@ export function useUserAchievements(userId: string | undefined) {
             items.push({
               ...stack, id: `${row.id}-${stack.level}`, code: definition.code,
               level: definition.repeatable ? stack.level : undefined,
-              description: definition.description, earnedAt: row.earned_at,
+              earnedAt: row.earned_at,
             });
           }
         }

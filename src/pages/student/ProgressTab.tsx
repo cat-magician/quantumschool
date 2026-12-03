@@ -117,7 +117,7 @@ export default function StudentProgressTab({
             showHints
             wrap
           />
-          <p className="text-xs text-slate-500 mt-3">Нажмите на значок, чтобы узнать, как получить достижение</p>
+          <p className="text-xs text-slate-500 mt-3">Нажмите на значок, чтобы посмотреть награду</p>
         </div>
       )}
 

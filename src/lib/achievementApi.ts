@@ -70,7 +70,8 @@ export async function fetchLevelUnlocks(userId: string, catalog: AchievementDefi
     .in('code', [...definitions.keys()]).order('serial_no').limit(20);
   if (error) throw error;
   return (data ?? []).map(({ id, code, payload }) => ({
-    id, code, title: payload.title, description: definitions.get(code)?.description ?? '',
+    id, code, title: payload.title,
+    description: (payload.level > 1 ? definitions.get(code)?.levels?.[payload.level - 2]?.description : definitions.get(code)?.description) ?? '',
     imageSrc: achievementImageSrc(payload.image_url), level: payload.level, quantity: payload.quantity,
     merge: payload.threshold ? { threshold: payload.threshold, sourceImage: achievementImageSrc(payload.source_image) } : undefined,
   }));

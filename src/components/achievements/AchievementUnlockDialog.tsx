@@ -160,7 +160,7 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           <span className="hero-subtitle-gradient">{merge ? `Награда достигла уровня ${current.level}!` : 'Вы получили новое достижение!'}</span>
         </h2>
 
-        <div className="achv-stage relative mx-auto mt-1 h-56 w-56 sm:h-60 sm:w-60" aria-hidden>
+        <div className={`achv-stage relative mx-auto mt-1 ${merge ? 'achv-merge-stage aspect-square w-full max-w-[18rem]' : 'h-56 w-56 sm:h-60 sm:w-60'}`} aria-hidden>
           <div className="achv-rays" />
           <div className="achv-halo" />
           {MOTES.map((mote, i) => (
@@ -194,7 +194,9 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           {merge && Array.from({ length: visibleCopies }, (_, i) => {
             const angle = 2 * Math.PI * i / visibleCopies - Math.PI / 2;
             return <div key={i} className="achv-merge-copy" style={cssVars({
-              '--start-x': `${Math.cos(angle) * 78}px`, '--start-y': `${Math.sin(angle) * 78}px`,
+              '--copy-size': visibleCopies <= 4 ? '40cqw' : '24cqw',
+              '--start-x': `${Math.cos(angle) * (visibleCopies <= 4 ? 30 : 35)}cqw`,
+              '--start-y': `${Math.sin(angle) * (visibleCopies <= 4 ? 30 : 35)}cqw`,
             })}><AchievementImage code={current.code} imageSrc={merge.sourceImage} className="w-full h-full" /></div>;
           })}
           <div data-merge={merge ? '' : undefined} className="achv-float absolute inset-0 flex items-center justify-center">
@@ -235,7 +237,7 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           {(current.quantity ?? 1) > 1 && <p className="mt-1 text-sm text-violet-200">Получено копий · {current.quantity}</p>}
           {current.description && (
             <p
-              className="achv-reveal mt-3 text-[15px] leading-relaxed text-slate-300 text-pretty break-words"
+              className="achv-reveal mt-3 text-[15px] leading-relaxed text-slate-300 text-pretty whitespace-pre-wrap break-words"
               style={cssVars({ '--achv-delay': '540ms' })}
             >
               {current.description}
