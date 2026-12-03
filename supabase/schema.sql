@@ -4301,27 +4301,48 @@ CREATE TABLE IF NOT EXISTS private.repeat_award_requests (
 ALTER TABLE private.repeat_award_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.repeat_award_requests FROM PUBLIC, anon, authenticated;
 
--- Emit each stage of a cascade in order. Appending a tier also promotes
--- stock held before that tier existed; unchanged tiers receive no new notices.
+-- Compare cumulative stock at each tier under the old and new rules.
 CREATE OR REPLACE FUNCTION private.record_award_merges(
   p_person uuid, p_def public.achievement_definitions, p_before integer,
-  p_after integer, p_previous_levels integer
+  p_after integer, p_previous_levels jsonb
 )
 RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   tier jsonb;
   step integer := 1;
   threshold integer;
+  old_threshold integer;
+  rules_changed boolean := false;
   created integer;
   previous_image text := p_def.image_url;
   merged boolean := false;
 BEGIN
   FOR tier IN SELECT value FROM jsonb_array_elements(p_def.levels) LOOP
     threshold := (tier->>'threshold')::integer;
-    p_before := p_before / threshold;
+    old_threshold := (p_previous_levels->(step - 1)->>'threshold')::integer;
+    rules_changed := rules_changed OR (old_threshold IS DISTINCT FROM threshold);
+    p_before := coalesce(p_before / old_threshold, 0);
     p_after := p_after / threshold;
-    EXIT WHEN p_after = 0;
-    created := p_after - CASE WHEN step <= p_previous_levels THEN p_before ELSE 0 END;
+    EXIT WHEN p_after = 0 AND p_before = 0 AND NOT rules_changed;
+
+    IF rules_changed AND old_threshold IS NOT NULL THEN
+      -- Keep valid pending celebrations, trimming or retiring those above the new balance.
+      WITH pending AS (
+        SELECT id, coalesce((payload->>'tier_end')::integer, p_before) AS tier_end,
+          (payload->>'quantity')::integer AS quantity
+        FROM public.achievement_level_notices
+        WHERE user_id = p_person AND code = p_def.code AND seen_at IS NULL
+          AND (payload->>'level')::integer = step + 1
+      )
+      UPDATE public.achievement_level_notices n
+        SET seen_at = CASE WHEN p_after <= pending.tier_end - pending.quantity THEN now() END,
+            payload = n.payload || jsonb_build_object(
+              'tier_end', least(pending.tier_end, p_after), 'threshold', threshold,
+              'quantity', greatest(0, pending.quantity - greatest(0, pending.tier_end - p_after)),
+              'source_image', previous_image, 'title', tier->>'title', 'image_url', tier->>'image_url')
+        FROM pending WHERE pending.id = n.id AND n.seen_at IS NULL;
+    END IF;
+    created := p_after - p_before;
     IF created > 0 THEN
       INSERT INTO public.achievement_level_notices (user_id, code, payload)
       VALUES (p_person, p_def.code, jsonb_build_object(
@@ -4335,7 +4356,7 @@ BEGIN
   RETURN merged;
 END;
 $$;
-REVOKE ALL ON FUNCTION private.record_award_merges(uuid, public.achievement_definitions, integer, integer, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.record_award_merges(uuid, public.achievement_definitions, integer, integer, jsonb) FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION private.add_achievement_copies(
   person uuid, definition public.achievement_definitions, quantity integer
@@ -4349,7 +4370,7 @@ BEGIN
   ON CONFLICT (user_id, code) DO UPDATE
     SET copies = achievements.copies + excluded.copies, earned_at = now()
   RETURNING copies INTO total;
-  IF NOT private.record_award_merges(person, definition, total - quantity, total, jsonb_array_length(definition.levels)) THEN
+  IF NOT private.record_award_merges(person, definition, total - quantity, total, definition.levels) THEN
     INSERT INTO public.achievement_level_notices(user_id, code, payload)
     VALUES (person, definition.code, jsonb_build_object('title', definition.title, 'image_url', definition.image_url,
       'level', 1, 'quantity', quantity, 'tier_end', total));
@@ -4395,10 +4416,10 @@ BEGIN
     IF (tier->>'threshold')::integer < 2 THEN RAISE EXCEPTION 'Для объединения нужны хотя бы две копии'; END IF;
     idx := idx + 1;
   END LOOP;
-  IF EXISTS (SELECT 1 FROM public.achievements WHERE code = p_code) AND EXISTS (
-    SELECT 1 FROM jsonb_array_elements(previous.levels) WITH ORDINALITY AS old(tier, pos)
-    WHERE old.tier->>'threshold' IS DISTINCT FROM (p_levels->(pos::integer - 1))->>'threshold'
-  ) THEN RAISE EXCEPTION 'У выданной награды можно добавлять уровни и менять оформление, но нельзя удалять уровни или менять прежние пороги'; END IF;
+  IF idx < coalesce(jsonb_array_length(previous.levels), 0)
+     AND EXISTS (SELECT 1 FROM public.achievements WHERE code = p_code) THEN
+    RAISE EXCEPTION 'У уже выданной награды нельзя удалять уровни';
+  END IF;
 
   INSERT INTO public.achievement_definitions
     (code, title, description, hint, image_url, levels, repeatable, staff_ok, sort_order)
@@ -4411,10 +4432,10 @@ BEGIN
     AND (achievement_definitions.repeatable OR private.is_superadmin())
   RETURNING * INTO definition;
   IF NOT FOUND THEN RAISE EXCEPTION 'Шаблон недоступен'; END IF;
-  IF idx > coalesce(jsonb_array_length(previous.levels), 0) THEN
+  IF jsonb_path_query_array(p_levels, '$[*].threshold') IS DISTINCT FROM
+     jsonb_path_query_array(coalesce(previous.levels, '[]'::jsonb), '$[*].threshold') THEN
     FOR held IN SELECT user_id, copies FROM public.achievements WHERE code = p_code LOOP
-      PERFORM private.record_award_merges(held.user_id, definition, held.copies, held.copies,
-        coalesce(jsonb_array_length(previous.levels), 0));
+      PERFORM private.record_award_merges(held.user_id, definition, held.copies, held.copies, previous.levels);
     END LOOP;
   END IF;
   FOR person IN SELECT id FROM public.user_profiles WHERE id = ANY(p_recipient_ids)
@@ -4554,6 +4575,7 @@ $$;
 REVOKE ALL ON FUNCTION public.revoke_repeatable_copies(text,uuid,integer,integer,uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.revoke_repeatable_copies(text,uuid,integer,integer,uuid) TO authenticated;
 
+DROP FUNCTION IF EXISTS private.record_award_merges(uuid, public.achievement_definitions, integer, integer, integer);
 -- repeatable-achievements:end
 
 -- Уже зачисленные ученики получают награду сразу при прогоне схемы.

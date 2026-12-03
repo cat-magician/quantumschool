@@ -18,9 +18,9 @@ function usePreview(level?: LevelDraft) {
   return file ? url : achievementImageSrc(level?.image_url);
 }
 
-function LevelRow({ level, number, previous, baseImage, locked, removable, update, remove, preview }: {
+function LevelRow({ level, number, previous, baseImage, removable, update, remove, preview }: {
   level: LevelDraft; number: number; previous?: LevelDraft; baseImage: string | null;
-  locked: boolean; removable: boolean; update: (level: LevelDraft) => void; remove: () => void;
+  removable: boolean; update: (level: LevelDraft) => void; remove: () => void;
   preview: (item: AchievementUnlock) => void;
 }) {
   const image = usePreview(level);
@@ -37,7 +37,7 @@ function LevelRow({ level, number, previous, baseImage, locked, removable, updat
       <textarea className={inputClass} rows={3} maxLength={600} value={level.description ?? ''} onChange={(e) => update({ ...level, description: e.target.value })} />
     </label>
     <label className="block text-xs text-slate-300">Сколько копий уровня {number - 1} объединить в одну
-      <input className={inputClass} type="number" min={2} max={999999} disabled={locked} value={level.threshold || ''} onChange={(e) => update({ ...level, threshold: Number(e.target.value) })} />
+      <input className={inputClass} type="number" min={2} max={999999} step={1} inputMode="numeric" value={level.threshold || ''} onChange={(e) => update({ ...level, threshold: Number(e.target.value) })} />
     </label>
     <AchievementImagePicker label={`Картинка уровня ${number}`} imageSrc={image} file={level.file}
       onPick={(file) => update({ ...level, file })} onError={(message) => setError(message ?? '')} />
@@ -50,15 +50,16 @@ function LevelRow({ level, number, previous, baseImage, locked, removable, updat
   </section>;
 }
 
-export default function AchievementLevelEditor({ levels, lockedCount, baseImage, change, preview }: {
-  levels: LevelDraft[]; lockedCount: number; baseImage: string | null;
+export default function AchievementLevelEditor({ levels, minimumLevelCount, baseImage, change, preview }: {
+  levels: LevelDraft[]; minimumLevelCount: number; baseImage: string | null;
   change: (levels: LevelDraft[]) => void; preview: (item: AchievementUnlock) => void;
 }) {
   return <div className="space-y-3">
     <p className="text-xs text-slate-400">Каждая выдача добавляет копии первого уровня. Собранные копии обмениваются автоматически.</p>
+    {minimumLevelCount > 0 && <p className="text-xs text-slate-400">После сохранения нового порога уровни пересчитаются у всех получателей этой награды.</p>}
     {levels.map((level, index) => <LevelRow key={index} level={level} number={index + 2}
-      previous={levels[index - 1]} baseImage={baseImage} locked={index < lockedCount}
-      removable={index === levels.length - 1 && index >= lockedCount} preview={preview}
+      previous={levels[index - 1]} baseImage={baseImage}
+      removable={index === levels.length - 1 && index >= minimumLevelCount} preview={preview}
       update={(next) => change(levels.map((entry, i) => i === index ? next : entry))}
       remove={() => change(levels.slice(0, -1))} />)}
     <button className="text-sm text-violet-300" type="button" onClick={() => change([...levels,

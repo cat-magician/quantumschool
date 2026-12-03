@@ -308,7 +308,7 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
                 onChange={(e) => setRepeatable(e.target.checked)} /> Можно выдавать повторно
             </label>
             {repeatable && <AchievementLevelEditor levels={levels} baseImage={imageSrc} change={setLevels}
-              lockedCount={(awardCounts.get(code) ?? 0) > 0 ? selectedDefinition?.levels?.length ?? 0 : 0}
+              minimumLevelCount={(awardCounts.get(code) ?? 0) > 0 ? selectedDefinition?.levels?.length ?? 0 : 0}
               preview={(item) => setPreview([item])} />}
             <details className="text-sm text-slate-400"><summary className="cursor-pointer hover:text-slate-200">Подсказка о получении · необязательно</summary><label className="block mt-3 space-y-2"><span className="text-xs text-slate-500">Увидят те, у кого этой награды ещё нет.</span><textarea aria-label="Как получить награду" value={hint} onChange={(event) => setHint(event.target.value)} rows={2} placeholder="Что нужно сделать, чтобы получить эту награду" className={`${INPUT_CLASS} resize-y`} /></label></details>
           </fieldset>
