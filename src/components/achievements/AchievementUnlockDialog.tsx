@@ -233,7 +233,6 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           >
             {current.title}
           </p>
-          {merge && <p className="mt-2 text-sm text-cyan-200">Объединение: {merge.threshold} → 1</p>}
           {(current.quantity ?? 1) > 1 && <p className="mt-1 text-sm text-violet-200">Получено копий · {current.quantity}</p>}
           {current.description && (
             <p
