@@ -79,7 +79,10 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
   const grade = grades.find((item) => item === params.get('grade')) ?? '';
   const rank = rankings.find((option) => option.key === params.get('rank'));
   const requestedGroup = params.get('group');
-  const initialGroup = defaultJournalGroup(groups);
+  const myGroups = data?.ownGroupIds;
+  const initialGroup = myGroups
+    ? groups.find((item) => myGroups.includes(item.id) && item.rows.length > 0)
+    : defaultJournalGroup(groups);
   const explicitGroup = groups.find((item) => item.id === requestedGroup);
   // Служебная группа «Зачисленные» хранит только часть потока. Её старые ссылки ведут на полный список.
   const wholeCohort = requestedGroup === ALL_GROUPS || data?.groups.some((item) => item.id === requestedGroup && item.groupType === 'enrolled');
@@ -107,7 +110,7 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
   [overview, groups, groupId, grade, sortKey, descending, ranking, award]);
   const entries = useMemo(() => journal.entries.filter(({ student }) => textMatches(query, [student.name, student.email])), [journal, query]);
   const selectedStudent = studentId && entries.find(({ student }) => student.id === studentId)?.student;
-  const cohortLabel = isSuperAdmin ? 'Весь поток' : 'Все мои ученики';
+  const cohortLabel = data?.fullCohort ? 'Весь поток' : 'Все мои ученики';
   const scope = [group?.name, grade].filter(Boolean).join(' · ') || cohortLabel;
   const title = overview ? 'Сводка по группам' : award ? `Рейтинг по награде «${award.title}»` : rank ? `Рейтинг ${rank.label.toLowerCase()}` : scope;
   const count = overview ? groups.length : entries.length;
@@ -222,7 +225,7 @@ export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string
         {selectedStudent && <StudentStatisticsDialog student={selectedStudent} onClose={() => setStudentId(null)} />}
       </>}
       {data && !data.groups.length && <p role="status" className="text-sm text-slate-300">
-        {isSuperAdmin ? 'В журнале пока нет зачисленных учеников.' : 'Вам пока не назначены учебные группы.'}
+        {data.fullCohort ? 'В журнале пока нет зачисленных учеников.' : 'Вам пока не назначены учебные группы.'}
       </p>}
     </div>
   );

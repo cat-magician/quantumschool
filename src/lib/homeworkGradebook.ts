@@ -14,6 +14,13 @@ import type { Achievement, AchievementDefinition, Group, GroupMember, HomeworkPa
 export type GradebookPage = Pick<HomeworkPage, 'id' | 'title' | 'due_at' | 'max_score' | 'group_ids'>;
 type Student = Pick<UserProfile, 'id' | 'display_name' | 'grade' | 'email' | 'stage1_score' | 'stage2_score' | 'last_seen_at'>;
 type Membership = Pick<GroupMember, 'group_id' | 'user_id'>;
+type GroupInfo = Pick<Group, 'id' | 'name' | 'group_type'>;
+type JournalGroup = GroupInfo & { is_mine: boolean };
+type JournalStudent = Student & {
+  group_id: string | null;
+  homework: Omit<HomeworkSubmissionStatus, 'user_id'>[];
+  awards: Omit<Grant, 'user_id'>[];
+};
 type Grant = Pick<Achievement, 'user_id' | 'code' | 'title' | 'copies'>;
 type EarnedAward = { code: string; title: string; copies: number; levels: string[] };
 
@@ -49,7 +56,12 @@ export type GradebookGroup = {
   rows: GradebookRow[];
 };
 
-export type GradebookData = { groups: GradebookGroup[]; catalog: AchievementDefinition[] };
+export type GradebookData = {
+  groups: GradebookGroup[];
+  catalog: AchievementDefinition[];
+  ownGroupIds: string[] | null;
+  fullCohort: boolean;
+};
 
 function makeRow(student: Student, group: GradebookGroup, submissions: HomeworkSubmissionStatus[], awards: EarnedAward[]): GradebookRow {
   const work = buildHomeworkPageProgress(group.pages, submissions, student.id);
@@ -85,8 +97,8 @@ function makeRow(student: Student, group: GradebookGroup, submissions: HomeworkS
 }
 
 function buildGradebook(
-  groups: Group[], members: Membership[], students: Student[], pages: GradebookPage[],
-  submissions: HomeworkSubmissionStatus[], grants: Grant[], catalog: AchievementDefinition[], isSuperAdmin: boolean,
+  groups: GroupInfo[], members: Membership[], students: Student[], pages: GradebookPage[],
+  submissions: HomeworkSubmissionStatus[], grants: Grant[], catalog: AchievementDefinition[], includeUnassigned: boolean,
 ): GradebookGroup[] {
   const catalogByCode = new Map(catalog.map((definition) => [definition.code, definition]));
   const awardsByStudent = new Map<string, EarnedAward[]>();
@@ -123,7 +135,8 @@ function buildGradebook(
   const groupOf = new Map(members.map((member) => [member.user_id, member.group_id]));
   for (const student of students) {
     const groupId = groupOf.get(student.id);
-    const section = groupId ? byGroup.get(groupId) : (isSuperAdmin ? unassigned : undefined);
+    const section = groupId ? byGroup.get(groupId) : (includeUnassigned ? unassigned : undefined);
+    if (includeUnassigned && !section) throw new Error('Состав групп изменился во время загрузки.');
     if (section) section.rows.push(makeRow(student, section, submissionsByStudent.get(student.id) ?? [], awardsByStudent.get(student.id) ?? []));
   }
   // Служебная группа зачисленных нужна в журнале, только если в ней есть ученики.
@@ -144,7 +157,7 @@ async function readAll<T>(query: {
   const size = 500;
   for (let from = 0; ; from += size) {
     const { data, error } = await query.range(from, from + size - 1);
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     rows.push(...(data ?? []));
     if (!data || data.length < size) return rows;
   }
@@ -156,17 +169,15 @@ async function forStudentBatches<T>(ids: string[], load: (batch: string[]) => Pr
   return (await Promise.all(requests)).flat();
 }
 
-export async function loadHomeworkGradebook(userId: string, isSuperAdmin: boolean, signal: AbortSignal): Promise<GradebookData> {
-  const [allGroups, teachers, members, pages, submissions, catalog] = await Promise.all([
+// Во время поэтапного обновления старой базы используем прежний журнал в пределах действующих прав.
+async function loadLegacySource(userId: string, isSuperAdmin: boolean, signal: AbortSignal) {
+  const [allGroups, teachers, members, submissions] = await Promise.all([
     readAll<Group>(supabase.from('groups').select('*').order('name').order('id').abortSignal(signal)),
     isSuperAdmin ? [] : readAll<GroupTeacherRow>(supabase.from('group_teachers').select('*')
       .eq('user_id', userId).order('id').abortSignal(signal)),
     readAll<Membership>(supabase.from('group_members').select('group_id, user_id').order('id').abortSignal(signal)),
-    readAll<GradebookPage>(supabase.from('homework_pages').select('id, title, due_at, max_score, group_ids')
-      .eq('is_published', true).order('due_at', { nullsFirst: false }).order('id').abortSignal(signal)),
     readAll<HomeworkSubmissionStatus>(supabase.from('homework_page_submissions')
       .select(HOMEWORK_SUBMISSION_STATUS_COLUMNS).order('id').abortSignal(signal)),
-    loadAchievementCatalog({ strict: true }),
   ]);
   const groups = isSuperAdmin ? allGroups : groupsForTeacher(allGroups, teachers, userId);
   const profiles = (ids?: string[]) => {
@@ -184,7 +195,52 @@ export async function loadHomeworkGradebook(userId: string, isSuperAdmin: boolea
     students = await forStudentBatches(ids, profiles);
   }
   const grants = await forStudentBatches(students.map((student) => student.id), (ids) =>
-    readAll<Grant>(supabase.from('achievements').select('*').in('user_id', ids).order('id').abortSignal(signal)),
+    readAll<Grant>(supabase.from('achievements').select('user_id, code, title, copies').in('user_id', ids).order('id').abortSignal(signal)),
   );
-  return { groups: buildGradebook(groups, members, students, pages, submissions, grants, catalog, isSuperAdmin), catalog };
+  return { groups, members, students, submissions, grants, fullCohort: isSuperAdmin, ownGroupIds: isSuperAdmin ? null : groups.map((group) => group.id) };
+}
+
+async function loadJournalSource(userId: string, isSuperAdmin: boolean, signal: AbortSignal) {
+  let groups: JournalGroup[];
+  try {
+    groups = await readAll<JournalGroup>(supabase.rpc('cohort_gradebook_groups').order('name').order('id').abortSignal(signal));
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'PGRST202') {
+      return loadLegacySource(userId, isSuperAdmin, signal);
+    }
+    throw error;
+  }
+
+  const students: Student[] = [];
+  const members: Membership[] = [];
+  const submissions: HomeworkSubmissionStatus[] = [];
+  const grants: Grant[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const { data, error } = await supabase.rpc('cohort_gradebook_students', { p_after: after })
+      .order('id').abortSignal(signal);
+    if (error) throw error;
+    const batch = (data ?? []) as JournalStudent[];
+    if (!batch.length) break;
+    for (const { group_id, homework, awards, ...student } of batch) {
+      students.push(student);
+      if (group_id) members.push({ group_id, user_id: student.id });
+      for (const item of homework) submissions.push({ ...item, user_id: student.id });
+      for (const award of awards) grants.push({ ...award, user_id: student.id });
+    }
+    after = batch[batch.length - 1].id;
+  }
+  const ownGroupIds = isSuperAdmin ? null : groups.filter((group) => group.is_mine).map((group) => group.id);
+  return { groups, members, students, submissions, grants, fullCohort: true, ownGroupIds };
+}
+
+export async function loadHomeworkGradebook(userId: string, isSuperAdmin: boolean, signal: AbortSignal): Promise<GradebookData> {
+  const [source, pages, catalog] = await Promise.all([
+    loadJournalSource(userId, isSuperAdmin, signal),
+    readAll<GradebookPage>(supabase.from('homework_pages').select('id, title, due_at, max_score, group_ids')
+      .eq('is_published', true).order('due_at', { nullsFirst: false }).order('id').abortSignal(signal)),
+    loadAchievementCatalog({ strict: true }),
+  ]);
+  const { groups, members, students, submissions, grants, fullCohort, ownGroupIds } = source;
+  return { groups: buildGradebook(groups, members, students, pages, submissions, grants, catalog, fullCohort), catalog, fullCohort, ownGroupIds };
 }
