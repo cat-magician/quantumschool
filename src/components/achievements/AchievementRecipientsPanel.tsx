@@ -101,13 +101,23 @@ export default function AchievementRecipientsPanel({
                       <span className="break-words text-sm font-medium text-white">{name}</span>
                       {profile && <span className="rounded-md bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">{ROLE_LABELS[profile.role]}</span>}
                     </div>
-                    {definition.repeatable && <p className="mt-1 text-xs text-violet-300">Выдано копий · {copies}</p>}
+                    {definition.repeatable && (
+                      <div className="flex items-center text-xs text-violet-300">
+                        <span className="tabular-nums" aria-live="polite">Копий · {copies}</span>
+                        {!definition.is_system && onCopiesRevoked && (
+                          <RevokeAchievementCopies code={definition.code} awardId={id} recipientName={name} copies={copies}
+                            onSaved={(remaining) => {
+                              if (remaining === 0) setRetry((value) => value + 1);
+                              else setResult((state) => state.key !== key ? state : {
+                                ...state, items: state.items.map((row) => row.id === id ? { ...row, copies: remaining } : row),
+                              });
+                              onCopiesRevoked(userId);
+                            }} />
+                        )}
+                      </div>
+                    )}
                     {account && <p className="mt-0.5 break-all text-xs text-slate-500">{account}</p>}
                     <time dateTime={earnedAt} className="mt-1 block text-[11px] text-slate-500">Выдано {earnedDate(earnedAt)}</time>
-                    {definition.repeatable && !definition.is_system && onCopiesRevoked && (
-                      <RevokeAchievementCopies definition={definition} awardId={id} recipientName={name} copies={copies}
-                        onSaved={() => { setRetry((value) => value + 1); onCopiesRevoked(userId); }} />
-                    )}
                   </div>
                 </li>
               );
