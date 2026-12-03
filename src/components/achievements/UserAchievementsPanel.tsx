@@ -76,6 +76,7 @@ export function UserAchievementsContent({
                 </div>
                 <div className="min-w-0">
                   <h3 className="break-words text-sm font-semibold leading-snug text-white">{item.title}</h3>
+                  {item.level && <p className="mt-1 text-xs text-violet-300">Уровень {item.level} · ×{item.quantity}</p>}
                   {item.description && <p className={`mt-1 break-words text-xs leading-relaxed text-slate-400 ${compact ? 'line-clamp-2' : ''}`}>{item.description}</p>}
                   {date && <time dateTime={item.earnedAt} className="mt-2 block text-[11px] text-slate-500">Получено {date}</time>}
                 </div>

@@ -616,7 +616,7 @@ function RankRow({
               {snapshot.groupName ?? 'Без группы'} · {snapshot.gradeLabel} · {snapshot.gradedCount}/{snapshot.totalPublished} ДЗ
               {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
             </span>
-            <AchievementBadgeStrip earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
+            <AchievementBadgeStrip achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
           </div>
         </div>
         <div className="text-sm font-semibold text-blue-300 flex-shrink-0 tabular-nums">
@@ -655,7 +655,7 @@ function TeacherStudentRow({
               {snapshot.gradedCount}/{snapshot.totalPublished} · {snapshot.progressPercent}%
               {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
             </span>
-            <AchievementBadgeStrip earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
+            <AchievementBadgeStrip achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />
           </div>
         </div>
         <div className="text-right flex-shrink-0">
@@ -688,7 +688,7 @@ function StudentDetail({
         )}
         <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 ml-auto min-w-0">
           <AchievementBadgeStrip
-            earnedCodes={snapshot.earnedAchievementCodes}
+            achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes}
             size="sm"
             showCounter
             wrap

@@ -225,6 +225,7 @@ export interface CourseProgress {
 export interface Achievement {
   id: string;
   user_id: string;
+  copies?: number;
   /** Код из каталога; у выданных до каталога — null, их узнают по названию. */
   code?: string | null;
   title: string;
@@ -236,7 +237,15 @@ export interface Achievement {
 }
 
 /** Достижение из каталога: что показать в окне получения и в «Прогрессе». */
+export interface AchievementLevel {
+  title: string;
+  threshold: number;
+  image_url: string;
+}
+
 export interface AchievementDefinition {
+  repeatable?: boolean;
+  levels?: AchievementLevel[];
   code: string;
   is_system?: boolean;
   staff_ok?: boolean;

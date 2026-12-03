@@ -87,8 +87,30 @@ export function achievementImageSrc(imageUrl: string | null | undefined): string
   return publicAsset(url);
 }
 
+/** Остатки после обмена копий каждого уровня на следующий. */
+export function achievementStacks(definition: AchievementDefinition, total = 1) {
+  const levels = definition.repeatable ? definition.levels ?? [] : [];
+  const stacks: { level: number; title: string; imageSrc: string | null; quantity: number }[] = [];
+  let remaining = total;
+  let title = definition.title;
+  let imageSrc = achievementImageSrc(definition.image_url);
+  for (let index = 0; remaining > 0; index++) {
+    const next = levels[index];
+    const quantity = next ? remaining % next.threshold : remaining;
+    if (quantity > 0) stacks.push({ level: index + 1, title, imageSrc, quantity });
+    if (!next) break;
+    remaining = Math.floor(remaining / next.threshold);
+    title = next.title;
+    imageSrc = achievementImageSrc(next.image_url);
+  }
+  return stacks.reverse();
+}
+
 /** Что показать в окне «Вы получили новое достижение!». */
 export type AchievementUnlock = {
+  level?: number;
+  quantity?: number;
+  merge?: { threshold: number; sourceImage: string | null };
   /** Строка в achievements — по ней окно отмечается просмотренным. */
   id: string;
   code: string | null;

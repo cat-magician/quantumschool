@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ACHIEVEMENT_CHECK_EVENT,
   fetchUnseenAchievements,
+  fetchLevelUnlocks,
   loadAchievementCatalog,
   markAchievementsSeen,
 } from '../lib/achievementApi';
@@ -50,17 +51,21 @@ export function useAchievementUnlocks(userId: string | undefined) {
     lastCheckAt.current = Date.now();
     try {
       const catalog = await loadAchievementCatalog({ forceRefresh: true, strict: true });
-      const rows = await fetchUnseenAchievements(userId, catalog.map((definition) => definition.code));
+      const [rows, levels] = await Promise.all([
+        fetchUnseenAchievements(userId, catalog.map((definition) => definition.code)),
+        fetchLevelUnlocks(userId, catalog),
+      ]);
       if (generation.current !== requestGeneration) return;
       const fresh = rows
         .filter((row) => !knownIds.current.has(row.id))
         .map((row) => toAchievementUnlock(row, catalog))
         .filter((item): item is AchievementUnlock => item !== null);
+      fresh.push(...levels.filter((notice) => !knownIds.current.has(notice.id)));
       if (fresh.length === 0) return;
       invalidateRecentAchievementImagesCache(userId);
       for (const item of fresh) knownIds.current.add(item.id);
       // Окно выезжает с картинкой, а не с пустым местом под ней.
-      await Promise.all(fresh.map((item) => preloadImage(item.imageSrc)));
+      await Promise.all(fresh.flatMap((item) => [preloadImage(item.imageSrc), preloadImage(item.merge?.sourceImage ?? null)]));
       if (generation.current !== requestGeneration) return;
       setQueue((current) => [...current, ...fresh]);
     } catch {

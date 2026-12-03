@@ -1,0 +1,80 @@
+/** Run against the same isolated PostgreSQL runtime as test-enrollment-achievement.mjs. */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '../artifacts/achievements/sql-test-runtime/node_modules/@electric-sql/pglite/dist/index.js';
+
+const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+const featureSql = schema.split('-- repeatable-achievements:start')[1].split('-- repeatable-achievements:end')[0];
+const db = new PGlite();
+const admin = randomUUID(), student = randomUUID(), owner = randomUUID();
+const levels = [
+  { title: 'Свет', image_url: '/two.png', threshold: 3 },
+  { title: 'Звезда', image_url: '/three.png', threshold: 2 },
+];
+const code = 'photons';
+async function login(id) {
+  await db.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [id]);
+  await db.exec('SET ROLE authenticated');
+}
+async function grant(recipients, quantity = 1, tiers = levels, requestId = randomUUID(), target = code) {
+  return db.query('SELECT public.grant_repeatable_achievement($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [target, 'Фотоны', 'Описание', '', '/one.png', JSON.stringify(tiers), recipients, quantity, requestId]);
+}
+async function notices() {
+  return (await db.query('SELECT payload FROM public.achievement_level_notices WHERE seen_at IS NULL ORDER BY serial_no')).rows.map((r) => r.payload);
+}
+try {
+  await db.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA auth; CREATE SCHEMA private;
+    CREATE TABLE auth.users(id uuid PRIMARY KEY);
+    CREATE TABLE public.user_profiles(id uuid PRIMARY KEY, role text);
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT current_setting('request.jwt.claim.sub')::uuid $$;
+    GRANT USAGE ON SCHEMA auth, private TO authenticated;
+  `);
+  for (const role of ['is_staff','is_superadmin']) {
+    await db.exec(schema.match(new RegExp('CREATE OR REPLACE FUNCTION private\\.' + role + '\\(\\)[\\s\\S]*?\\$\\$;'))[0]);
+  }
+  await db.exec(schema.match(/CREATE TABLE IF NOT EXISTS achievements \([\s\S]*?\n\);/)[0]);
+  await db.exec(schema.match(/CREATE TABLE IF NOT EXISTS public\.achievement_definitions \([\s\S]*?\n\);/)[0]);
+  await db.exec('ALTER TABLE achievements ADD code text, ADD seen_at timestamptz; CREATE UNIQUE INDEX uq ON achievements(user_id,code)');
+  await db.exec(featureSql);
+  await db.exec(featureSql);
+  for (const [id, role] of [[admin,'admin'],[student,'student'],[owner,'superadmin']]) {
+    await db.query('INSERT INTO auth.users VALUES ($1)',[id]);
+    await db.query('INSERT INTO user_profiles VALUES ($1,$2)',[id,role]);
+  }
+  await db.exec("INSERT INTO achievement_definitions(code,title,is_system) VALUES ('system','Системная',true),('old','Старая',false)");
+  await db.query("INSERT INTO achievements(user_id,code,title) VALUES ($1,'old','Старая')", [student]);
+  await login(student);
+  await assert.rejects(grant([student]), /forbidden/);
+  await login(admin);
+  await assert.rejects(grant([],1,levels,randomUUID(),'system'), /forbidden/);
+  await assert.rejects(grant([],1,levels,randomUUID(),'old'), /forbidden/);
+  await grant([]);
+  const key = randomUUID();
+  await grant([student, student], 1, levels, key);
+  await grant([student], 1, levels, key);
+  await grant([student], 2);
+  await grant([student], 4);
+  assert.equal((await notices()).length, 0, 'Admin cannot see student notices');
+  await login(student);
+  const items = await notices();
+  assert.deepEqual(items.map((r) => r.level), [1,2,2,3]);
+  assert.equal(items.at(-1).source_image, '/two.png');
+  assert.equal(items.at(-1).image_url, '/three.png');
+  await db.exec('SELECT public.mark_achievements_seen(ARRAY(SELECT id FROM achievement_level_notices))');
+  assert.equal((await notices()).length, 0);
+  await login(admin);
+  await assert.rejects(grant([],1,[{ ...levels[0], threshold: 4 }]), /прежние пороги/);
+  await grant([student], 5);
+  await grant([],1,[...levels,{title:'Новый', image_url:'/four.png', threshold:2}]);
+  await login(student);
+  assert.deepEqual((await notices()).map((r) => r.level), [2,3,4], 'Adding a tier converts existing stock');
+  await login(owner);
+  await grant([student],2,levels,randomUUID(),'old');
+  await db.exec('RESET ROLE');
+  const held = await db.query('SELECT code,copies FROM achievements ORDER BY code');
+  assert.deepEqual(held.rows,[{code:'old',copies:3},{code,copies:12}]);
+  console.log('OK: staff access, unique requests, multi-level grants, retroactive merges, legacy copy, private notices and acknowledgement');
+} finally { await db.close(); }

@@ -4270,21 +4270,165 @@ CREATE TRIGGER homework_page_submission_achievements
 
 DROP FUNCTION IF EXISTS public.award_achievement_if_new(uuid, text, text, text);
 
+-- repeatable-achievements:start
+ALTER TABLE public.achievement_definitions ADD COLUMN IF NOT EXISTS repeatable boolean NOT NULL DEFAULT false;
+ALTER TABLE public.achievement_definitions ADD COLUMN IF NOT EXISTS levels jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE public.achievements ADD COLUMN IF NOT EXISTS copies integer NOT NULL DEFAULT 1 CHECK (copies > 0);
+
+-- Independent notices survive later grants and acknowledgement on another device.
+CREATE TABLE IF NOT EXISTS public.achievement_level_notices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.user_profiles(id) ON DELETE CASCADE,
+  code text NOT NULL REFERENCES public.achievement_definitions(code),
+  serial_no bigint GENERATED ALWAYS AS IDENTITY,
+  payload jsonb NOT NULL,
+  earned_at timestamptz NOT NULL DEFAULT now(),
+  seen_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS achievement_level_notices_pending
+  ON public.achievement_level_notices(user_id, serial_no) WHERE seen_at IS NULL;
+ALTER TABLE public.achievement_level_notices ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.achievement_level_notices FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.achievement_level_notices TO authenticated;
+DROP POLICY IF EXISTS "Read own level notices" ON public.achievement_level_notices;
+CREATE POLICY "Read own level notices" ON public.achievement_level_notices
+  FOR SELECT TO authenticated USING (user_id = auth.uid());
+
+CREATE TABLE IF NOT EXISTS private.repeat_award_requests (
+  actor uuid NOT NULL, request_id uuid NOT NULL, result jsonb NOT NULL,
+  PRIMARY KEY (actor, request_id)
+);
+REVOKE ALL ON private.repeat_award_requests FROM PUBLIC, anon, authenticated;
+
+-- Emit each stage of a cascade in order. Appending a tier also promotes
+-- stock held before that tier existed; unchanged tiers receive no new notices.
+CREATE OR REPLACE FUNCTION private.record_award_merges(
+  p_person uuid, p_def public.achievement_definitions, p_before integer,
+  p_after integer, p_previous_levels integer
+)
+RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  tier jsonb;
+  step integer := 1;
+  threshold integer;
+  created integer;
+  previous_image text := p_def.image_url;
+  merged boolean := false;
+BEGIN
+  FOR tier IN SELECT value FROM jsonb_array_elements(p_def.levels) LOOP
+    threshold := (tier->>'threshold')::integer;
+    p_before := p_before / threshold;
+    p_after := p_after / threshold;
+    EXIT WHEN p_after = 0;
+    created := p_after - CASE WHEN step <= p_previous_levels THEN p_before ELSE 0 END;
+    IF created > 0 THEN
+      INSERT INTO public.achievement_level_notices (user_id, code, payload)
+      VALUES (p_person, p_def.code, jsonb_build_object(
+        'title', tier->>'title', 'image_url', tier->>'image_url', 'level', step + 1,
+        'source_image', previous_image, 'threshold', threshold, 'quantity', created));
+      merged := true;
+    END IF;
+    previous_image := tier->>'image_url';
+    step := step + 1;
+  END LOOP;
+  RETURN merged;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.record_award_merges(uuid, public.achievement_definitions, integer, integer, integer) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.grant_repeatable_achievement(
+  p_code text, p_title text, p_description text, p_hint text, p_image_url text,
+  p_levels jsonb, p_recipient_ids uuid[], p_quantity integer, p_request_id uuid
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  previous public.achievement_definitions;
+  definition public.achievement_definitions;
+  tier jsonb;
+  idx integer := 0;
+  person uuid;
+  held record;
+  total integer;
+  awards integer := 0;
+  result jsonb;
+BEGIN
+  IF NOT private.is_staff() THEN RAISE EXCEPTION 'forbidden'; END IF;
+  IF p_request_id IS NULL OR p_code IS NULL OR (p_code = '' OR p_code ~ '[^a-z0-9_]')
+    OR nullif(trim(p_title), '') IS NULL OR p_quantity IS NULL OR p_quantity NOT BETWEEN 1 AND 1000
+    OR jsonb_typeof(p_levels) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Некорректные параметры награды'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_request_id::text, 0));
+  SELECT r.result INTO result FROM private.repeat_award_requests r
+    WHERE actor = auth.uid() AND request_id = p_request_id;
+  IF FOUND THEN RETURN result; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_code, 1));
+  SELECT * INTO previous FROM public.achievement_definitions WHERE code = p_code FOR UPDATE;
+  IF FOUND AND (previous.is_system OR p_code = 'no_tails' OR
+      (NOT previous.repeatable AND NOT private.is_superadmin())) THEN RAISE EXCEPTION 'forbidden'; END IF;
+  FOR tier IN SELECT value FROM jsonb_array_elements(p_levels) LOOP
+    IF jsonb_typeof(tier->'threshold') IS DISTINCT FROM 'number'
+      OR jsonb_typeof(tier->'title') IS DISTINCT FROM 'string'
+      OR jsonb_typeof(tier->'image_url') IS DISTINCT FROM 'string'
+      OR (length(coalesce(tier->>'threshold','')) NOT BETWEEN 1 AND 6 OR tier->>'threshold' ~ '[^0-9]') OR nullif(trim(tier->>'title'),'') IS NULL
+      OR nullif(trim(tier->>'image_url'),'') IS NULL THEN RAISE EXCEPTION 'Заполните порог, название и картинку уровня'; END IF;
+    IF (tier->>'threshold')::integer < 2 THEN RAISE EXCEPTION 'Для объединения нужны хотя бы две копии'; END IF;
+    idx := idx + 1;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM public.achievements WHERE code = p_code) AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(previous.levels) WITH ORDINALITY AS old(tier, pos)
+    WHERE old.tier->>'threshold' IS DISTINCT FROM (p_levels->(pos::integer - 1))->>'threshold'
+  ) THEN RAISE EXCEPTION 'У выданной награды можно добавлять уровни и менять оформление, но нельзя удалять уровни или менять прежние пороги'; END IF;
+
+  INSERT INTO public.achievement_definitions
+    (code, title, description, hint, image_url, levels, repeatable, staff_ok, sort_order)
+  VALUES (p_code, trim(p_title), coalesce(p_description,''), coalesce(p_hint,''), coalesce(p_image_url,''),
+    p_levels, true, true, 100)
+  ON CONFLICT (code) DO UPDATE SET title = excluded.title, description = excluded.description,
+    hint = excluded.hint, image_url = excluded.image_url, levels = excluded.levels,
+    repeatable = true, staff_ok = true, updated_at = now()
+  WHERE NOT achievement_definitions.is_system AND achievement_definitions.is_active
+    AND (achievement_definitions.repeatable OR private.is_superadmin())
+  RETURNING * INTO definition;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Шаблон недоступен'; END IF;
+  IF idx > coalesce(jsonb_array_length(previous.levels), 0) THEN
+    FOR held IN SELECT user_id, copies FROM public.achievements WHERE code = p_code LOOP
+      PERFORM private.record_award_merges(held.user_id, definition, held.copies, held.copies,
+        coalesce(jsonb_array_length(previous.levels), 0));
+    END LOOP;
+  END IF;
+  FOR person IN SELECT id FROM public.user_profiles WHERE id = ANY(p_recipient_ids)
+    AND role IN ('student','admin','superadmin') ORDER BY id LOOP
+    INSERT INTO public.achievements (user_id, code, title, description, icon, copies, seen_at)
+      VALUES (person, p_code, definition.title, definition.description, p_code, p_quantity, now())
+    ON CONFLICT (user_id, code) DO UPDATE
+      SET copies = achievements.copies + excluded.copies, earned_at = now()
+    RETURNING copies INTO total;
+    IF NOT private.record_award_merges(person, definition, total - p_quantity, total, idx) THEN
+      INSERT INTO public.achievement_level_notices(user_id, code, payload)
+      VALUES (person, p_code, jsonb_build_object('title', definition.title, 'image_url', definition.image_url,
+        'level', 1, 'quantity', p_quantity));
+    END IF;
+    awards := awards + 1;
+  END LOOP;
+  result := jsonb_build_object('ok', true, 'awarded', awards);
+  INSERT INTO private.repeat_award_requests VALUES (auth.uid(), p_request_id, result);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.grant_repeatable_achievement(text,text,text,text,text,jsonb,uuid[],integer,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.grant_repeatable_achievement(text,text,text,text,text,jsonb,uuid[],integer,uuid) TO authenticated;
+
 CREATE OR REPLACE FUNCTION public.mark_achievements_seen(p_ids uuid[])
 RETURNS void
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = ''
+LANGUAGE sql SECURITY DEFINER SET search_path = ''
 AS $$
-  UPDATE public.achievements
-  SET seen_at = now()
-  WHERE user_id = auth.uid()
-    AND id = ANY (p_ids)
-    AND seen_at IS NULL;
+  UPDATE public.achievements SET seen_at = now()
+    WHERE user_id = auth.uid() AND id = ANY(p_ids) AND seen_at IS NULL;
+  UPDATE public.achievement_level_notices SET seen_at = now()
+    WHERE user_id = auth.uid() AND id = ANY(p_ids) AND seen_at IS NULL;
 $$;
-
 REVOKE ALL ON FUNCTION public.mark_achievements_seen(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.mark_achievements_seen(uuid[]) TO authenticated;
+-- repeatable-achievements:end
 
 -- Уже зачисленные ученики получают награду сразу при прогоне схемы.
 -- Выданное не отзываем при последующем отчислении или смене роли.

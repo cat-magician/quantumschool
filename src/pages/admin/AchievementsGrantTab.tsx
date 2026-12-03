@@ -7,6 +7,7 @@ import { SearchableCheckboxList, type PickerRow } from '../../components/Searcha
 import { profileAccountLabel, profileDisplayName } from '../../lib/profileUtils';
 import type { AchievementDefinition, UserProfile, UserRole } from '../../lib/types';
 import UserAvatar from '../../components/UserAvatar';
+import AchievementLevelEditor, { type LevelDraft } from '../../components/achievements/AchievementLevelEditor';
 import AchievementImage from '../../components/achievements/AchievementImage';
 import AchievementUnlockDialog from '../../components/achievements/AchievementUnlockDialog';
 import AchievementRecipientsPanel from '../../components/achievements/AchievementRecipientsPanel';
@@ -20,7 +21,7 @@ const ROLE_LABELS: Record<UserRole, string> = { student: 'Ученик', admin: 
 const INPUT_CLASS = 'w-full rounded-xl bg-slate-950 border border-white/10 px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-violet-400/60';
 const newCode = () => `personal_${crypto.randomUUID().replace(/-/g, '')}`;
 
-export default function AchievementsGrantTab() {
+export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin?: boolean }) {
   const { user } = useAuth();
   const { toast } = useAppDialog();
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,10 @@ export default function AchievementsGrantTab() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [localImageUrl, setLocalImageUrl] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [repeatable, setRepeatable] = useState(!superAdmin);
+  const [quantity, setQuantity] = useState(1);
+  const [levels, setLevels] = useState<LevelDraft[]>([]);
+  const saving = useRef(false);
   const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
   const [preview, setPreview] = useState<AchievementUnlock[]>([]);
 
@@ -70,15 +75,16 @@ export default function AchievementsGrantTab() {
       ]);
       if (people.error) throw people.error;
       setProfiles((people.data ?? []) as UserProfile[]);
-      setDefinitions(catalog);
-      void refreshCounts(catalog);
+      const visible = superAdmin ? catalog : catalog.filter((entry) => entry.repeatable);
+      setDefinitions(visible);
+      void refreshCounts(visible);
       setRecipientsRefreshKey((key) => key + 1);
     } catch {
       setLoadError(true);
     } finally {
       setLoading(false);
     }
-  }, [refreshCounts]);
+  }, [refreshCounts, superAdmin]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -111,6 +117,10 @@ export default function AchievementsGrantTab() {
     if (submitting) return;
     setSelectedCode(definition?.code ?? null);
     setCode(definition?.code ?? newCode());
+    setRepeatable(Boolean(definition?.repeatable || !superAdmin));
+    setQuantity(1);
+    setLevels(definition?.levels ?? []);
+    setSelectedIds([]);
     setTitle(definition?.title ?? '');
     setDescription(definition?.description ?? '');
     setHint(definition?.hint ?? '');
@@ -132,9 +142,17 @@ export default function AchievementsGrantTab() {
   };
 
   const save = async () => {
-    if (submitting || !user || isAutomatic) return;
+    if (saving.current || !user || isAutomatic) return;
     if (!title.trim()) { toast('Введите название награды', 'warning'); return; }
-    const recipientIds = [...selectedIds];
+    if (repeatable && (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000)) {
+      toast('Выберите от 1 до 1000 копий', 'warning'); return;
+    }
+    if (repeatable && levels.some((level) => !level.title.trim() || !(level.image_url || level.file) ||
+      !Number.isInteger(level.threshold) || level.threshold < 2 || level.threshold > 999999)) {
+      toast('У каждого уровня нужны название, картинка и целый порог от 2 до 999999', 'warning'); return;
+    }
+    saving.current = true;
+    const recipientIds = [...selectedIds].sort();
     setSubmitting(true);
     try {
       let savedImageUrl = imageUrl.trim();
@@ -148,19 +166,45 @@ export default function AchievementsGrantTab() {
         setImageFile(null);
       }
       const existing = definitions.find((definition) => definition.code === code);
-      const { data, error } = await supabase.rpc('superadmin_grant_personal_achievement', {
+      const savedLevels = [];
+      for (const [index, level] of (repeatable ? levels : []).entries()) {
+        let url = level.image_url;
+        if (level.file) {
+          const uploaded = await uploadContentImage(user.id, level.file);
+          if (!uploaded.url || uploaded.error) throw new Error(uploaded.error ?? 'Не удалось загрузить картинку уровня');
+          url = uploaded.url;
+          setLevels((draft) => draft.map((value, i) => i === index ? { ...value, image_url: url, file: undefined } : value));
+        }
+        savedLevels.push({ title: level.title.trim(), threshold: level.threshold, image_url: url });
+      }
+      const fields = {
         p_code: code,
         p_title: title.trim(),
         p_description: description.trim(),
         p_hint: hint.trim(),
         p_image_url: savedImageUrl,
-        p_sort_order: existing?.sort_order ?? 100 + definitions.length,
-        p_staff_ok: true,
         p_recipient_ids: recipientIds,
-      });
+      };
+      // Keep the same request ID when the server committed but the reply was lost.
+      const storageKey = `repeat-grant:${user.id}:${code}`;
+      const repeatFields = { ...fields, p_levels: savedLevels, p_quantity: quantity };
+      let requestId = '';
+      if (repeatable) {
+        const signature = JSON.stringify(repeatFields);
+        const pending = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+        requestId = pending?.signature === signature ? pending.id : crypto.randomUUID();
+        sessionStorage.setItem(storageKey, JSON.stringify({ signature, id: requestId }));
+      }
+      const { data, error } = repeatable
+        ? await supabase.rpc('grant_repeatable_achievement', { ...repeatFields, p_request_id: requestId })
+        : await supabase.rpc('superadmin_grant_personal_achievement', {
+          ...fields, p_sort_order: existing?.sort_order ?? 100 + definitions.length, p_staff_ok: true,
+        });
       if (error) { toast(error.message, 'error'); return; }
       const result = data as { ok?: boolean; awarded?: number; error?: string } | null;
       if (!result?.ok) { toast('Не удалось сохранить награду. Попробуйте ещё раз.', 'error'); return; }
+      if (repeatable) sessionStorage.removeItem(storageKey);
+      setSelectedIds([]);
       setSelectedCode(code);
       const savedDefinition: AchievementDefinition = {
         code,
@@ -171,6 +215,7 @@ export default function AchievementsGrantTab() {
         sort_order: existing?.sort_order ?? 100 + definitions.length,
         is_system: false,
         staff_ok: true,
+        repeatable, levels: savedLevels,
       };
       let updatedCatalog = [...definitions.filter((definition) => definition.code !== code), savedDefinition]
         .sort((a, b) => a.sort_order - b.sort_order || a.code.localeCompare(b.code));
@@ -178,20 +223,20 @@ export default function AchievementsGrantTab() {
       resetAchievementCatalogCache();
       const catalog = await loadAchievementCatalog();
       if (catalog.some((definition) => definition.code === code)) {
-        updatedCatalog = catalog;
-        setDefinitions(catalog);
+        updatedCatalog = superAdmin ? catalog : catalog.filter((entry) => entry.repeatable);
+        setDefinitions(updatedCatalog);
       }
       void refreshCounts(updatedCatalog);
       setRecipientsRefreshKey((key) => key + 1);
       recipientIds.forEach((id) => invalidateRecentAchievementImagesCache(id));
       requestAchievementCheck();
-      setSelectedIds([]);
       toast(recipientIds.length
-        ? `Награда сохранена. Новых выдач: ${result.awarded ?? 0} из ${recipientIds.length}. Повторно награда не начисляется.`
+        ? `Награда сохранена. Новых выдач: ${result.awarded ?? 0} из ${recipientIds.length}.` + (repeatable ? ` Копий каждому: ${quantity}.` : ' Повторно награда не начисляется.')
         : 'Награда сохранена. Её можно выдать сейчас или позже.', 'success');
-    } catch {
-      toast('Не удалось сохранить награду. Проверьте соединение и попробуйте ещё раз.', 'error');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Не удалось сохранить награду. Попробуйте ещё раз.', 'error');
     } finally {
+      saving.current = false;
       setUploading(false);
       setSubmitting(false);
     }
@@ -225,7 +270,7 @@ export default function AchievementsGrantTab() {
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-white truncate">{definition.title}</span>
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
-                    <span className={`rounded-md px-1.5 py-0.5 text-[10px] ${definition.is_system || definition.code === 'no_tails' ? 'bg-cyan-500/10 text-cyan-300' : 'bg-violet-500/10 text-violet-300'}`}>{definition.is_system || definition.code === 'no_tails' ? 'Автоматическая' : 'Ручная'}</span>
+                    <span className={`rounded-md px-1.5 py-0.5 text-[10px] ${definition.is_system || definition.code === 'no_tails' ? 'bg-cyan-500/10 text-cyan-300' : 'bg-violet-500/10 text-violet-300'}`}>{definition.is_system || definition.code === 'no_tails' ? 'Автоматическая' : definition.repeatable ? 'Повторная' : 'Ручная'}</span>
                     <span className="text-[11px] text-slate-400">Выдано: {awardCounts.has(definition.code) ? awardCounts.get(definition.code) : countsLoading ? '…' : '—'}</span>
                   </span>
                 </span>
@@ -269,6 +314,13 @@ export default function AchievementsGrantTab() {
               {imageSrc && <button type="button" onClick={() => { setImageFile(null); setImageUrl(''); }} className="text-xs text-slate-400 hover:text-rose-300">Убрать картинку</button>}
               <details className="text-xs text-slate-500"><summary className="cursor-pointer py-1 hover:text-slate-300">Или использовать ссылку</summary><input aria-label="Ссылка на картинку награды" value={imageUrl} onChange={(event) => { setImageFile(null); setImageUrl(event.target.value); }} placeholder="https://…" className={`${INPUT_CLASS} mt-2`} /></details>
             </div>
+            <label className="flex items-center gap-2 text-sm text-violet-200">
+              <input type="checkbox" checked={repeatable} disabled={!superAdmin || selectedDefinition?.repeatable}
+                onChange={(e) => setRepeatable(e.target.checked)} /> Можно выдавать повторно
+            </label>
+            {repeatable && <AchievementLevelEditor levels={levels} baseImage={imageSrc} change={setLevels}
+              lockedCount={(awardCounts.get(code) ?? 0) > 0 ? selectedDefinition?.levels?.length ?? 0 : 0}
+              preview={(item) => setPreview([item])} />}
             <details className="text-sm text-slate-400"><summary className="cursor-pointer hover:text-slate-200">Подсказка о получении · необязательно</summary><label className="block mt-3 space-y-2"><span className="text-xs text-slate-500">Увидят те, у кого этой награды ещё нет.</span><textarea aria-label="Как получить награду" value={hint} onChange={(event) => setHint(event.target.value)} rows={2} placeholder="Что нужно сделать, чтобы получить эту награду" className={`${INPUT_CLASS} resize-y`} /></label></details>
           </fieldset>
         </section>
@@ -292,6 +344,10 @@ export default function AchievementsGrantTab() {
           {(['all', 'student', 'admin', 'superadmin'] as const).map((role) => <button key={role} type="button" aria-pressed={roleFilter === role} onClick={() => setRoleFilter(role)} className={`rounded-lg px-3 py-1.5 text-xs border transition-colors ${roleFilter === role ? 'bg-blue-500/15 border-blue-400/40 text-blue-200' : 'border-white/10 text-slate-400 hover:bg-white/5'}`}>{role === 'all' ? 'Все' : role === 'student' ? 'Ученики' : role === 'admin' ? 'Админы' : 'Суперадмины'}</button>)}
         </div>
         {selectedProfiles.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Выбранные получатели">{selectedProfiles.map((profile) => <button key={profile.id} type="button" disabled={submitting} onClick={() => toggleRecipient(profile.id)} aria-label={`Убрать ${profileDisplayName(profile)} из получателей`} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-violet-500/15 border border-violet-400/20 px-2.5 py-1 text-xs text-violet-200 disabled:opacity-50"><span className="truncate">{profileDisplayName(profile)}</span><X className="w-3 h-3 shrink-0" /></button>)}</div>}
+        {repeatable && <label className="block text-sm text-slate-300">Копий каждому получателю
+          <input type="number" disabled={submitting} min={1} max={1000} value={quantity || ''}
+            onChange={(e) => setQuantity(Number(e.target.value))} className={`${INPUT_CLASS} mt-2 max-w-28 block`} />
+        </label>}
         <SearchableCheckboxList items={pickerRows} selectedIds={selectedIds} onToggle={toggleRecipient} searchPlaceholder="Найти человека по имени или логину…" emptyText="В этой группе пока нет пользователей" selectedLabel={(count) => `Выбрано: ${count}`} />
       </section>
 

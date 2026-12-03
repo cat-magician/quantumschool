@@ -191,10 +191,6 @@ export function normalizeAdminDashboardState(
     return { tab: 'home' };
   }
 
-  if (normalized.tab === 'achievements' && !isSuperAdmin) {
-    return { tab: 'home' };
-  }
-
   if (normalized.tab === 'results') {
     normalized.selectionSubTab = normalizeAdminSelectionSub(normalized.selectionSubTab);
     // Настройки этапов и сопоставление — только для суперадмина; преподаватель

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { supabase } from '../lib/supabase';
-import { achievementImageSrc } from '../lib/achievementUtils';
+import type { AchievementDefinition } from '../lib/types';
+import { achievementStacks } from '../lib/achievementUtils';
 import { ACHIEVEMENT_CHECK_EVENT, loadAchievementCatalog } from '../lib/achievementApi';
 import { publicAsset } from '../lib/appPaths';
 
@@ -61,15 +62,15 @@ function publish(user: PendingUser, next: string[]) {
   }
 }
 
-async function loadBatch(users: PendingUser[], imageByCode: Map<string, string>) {
+async function loadBatch(users: PendingUser[], byCode: Map<string, AchievementDefinition>) {
   const urlsByUser = new Map(users.map(({ userId }) => [userId, [] as string[]]));
-  if (imageByCode.size > 0) {
+  if (byCode.size > 0) {
     for (let offset = 0; ; offset += PAGE_SIZE) {
       const { data, error } = await supabase
         .from('achievements')
-        .select('user_id, code, earned_at, id')
+        .select('*')
         .in('user_id', users.map(({ userId }) => userId))
-        .in('code', [...imageByCode.keys()])
+        .in('code', [...byCode.keys()])
         .order('earned_at', { ascending: false, nullsFirst: false })
         .order('id', { ascending: false })
         .range(offset, offset + PAGE_SIZE - 1);
@@ -77,8 +78,11 @@ async function loadBatch(users: PendingUser[], imageByCode: Map<string, string>)
       const rows = data ?? [];
       for (const row of rows) {
         const urls = urlsByUser.get(row.user_id);
-        const src = row.code ? imageByCode.get(row.code) : undefined;
-        if (urls && urls.length < 3 && src) urls.push(src);
+        const definition = byCode.get(row.code);
+        if (urls && urls.length < 3 && definition) {
+          const highest = achievementStacks(definition, row.copies)[0];
+          urls.push(highest.imageSrc ?? publicAsset('/logo_qc.svg'));
+        }
       }
       if (rows.length < PAGE_SIZE || [...urlsByUser.values()].every((urls) => urls.length === 3)) break;
     }
@@ -99,10 +103,7 @@ async function flushPendingRefreshes() {
       forceRefresh: requests.some(([, force]) => force),
       strict: true,
     });
-    const imageByCode = new Map(catalog.map((definition) => [
-      definition.code,
-      achievementImageSrc(definition.image_url) ?? publicAsset('/logo_qc.svg'),
-    ]));
+    const byCode = new Map(catalog.map((definition) => [definition.code, definition]));
     const groups: PendingUser[][] = [];
     for (let i = 0; i < users.length; i += USERS_PER_BATCH) groups.push(users.slice(i, i + USERS_PER_BATCH));
     let groupIndex = 0;
@@ -110,7 +111,7 @@ async function flushPendingRefreshes() {
       while (groupIndex < groups.length) {
         const group = groups[groupIndex++];
         try {
-          await loadBatch(group, imageByCode);
+          await loadBatch(group, byCode);
         } catch {
           // A failed page leaves this group's last successful snapshots intact.
         }

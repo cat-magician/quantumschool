@@ -87,7 +87,7 @@ export default function AchievementRecipientsPanel({
       ) : (
         <>
           <ul className="max-h-[28rem] space-y-2 overflow-y-auto pr-1">
-            {current.items.map(({ id, userId, earnedAt, profile }) => {
+            {current.items.map(({ id, userId, earnedAt, profile, copies }) => {
               const name = profile ? profileDisplayName(profile) : 'Участник недоступен';
               const account = profile ? profileAccountLabel(profile) : null;
               return (
@@ -98,6 +98,7 @@ export default function AchievementRecipientsPanel({
                       <span className="break-words text-sm font-medium text-white">{name}</span>
                       {profile && <span className="rounded-md bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">{ROLE_LABELS[profile.role]}</span>}
                     </div>
+                    {definition.repeatable && <p className="mt-1 text-xs text-violet-300">Выдано копий · {copies}</p>}
                     {account && <p className="mt-0.5 break-all text-xs text-slate-500">{account}</p>}
                     <time dateTime={earnedAt} className="mt-1 block text-[11px] text-slate-500">Выдано {earnedDate(earnedAt)}</time>
                   </div>

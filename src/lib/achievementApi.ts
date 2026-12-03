@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type { Achievement, AchievementDefinition, UserProfile } from './types';
-import { isLegacyAchievementCode } from './achievementUtils';
+import { achievementImageSrc, isLegacyAchievementCode, type AchievementUnlock } from './achievementUtils';
 
 let catalogRequest: Promise<AchievementDefinition[]> | null = null;
 let catalogCache: { rows: AchievementDefinition[]; expiresAt: number } | null = null;
@@ -25,7 +25,7 @@ export function loadAchievementCatalog(
     const request = (async () => {
       const { data, error } = await supabase
         .from('achievement_definitions')
-        .select('code, title, description, hint, image_url, sort_order, is_system, staff_ok')
+        .select('*')
         .eq('is_active', true)
         .order('sort_order')
         .order('code');
@@ -60,6 +60,20 @@ export async function fetchUnseenAchievements(userId: string, activeCodes: strin
     .limit(20);
   if (error) return [];
   return (data ?? []) as Achievement[];
+}
+
+export async function fetchLevelUnlocks(userId: string, catalog: AchievementDefinition[]): Promise<AchievementUnlock[]> {
+  const definitions = new Map(catalog.filter((d) => d.repeatable).map((d) => [d.code, d]));
+  if (definitions.size === 0) return [];
+  const { data, error } = await supabase.from('achievement_level_notices')
+    .select('id, code, payload').eq('user_id', userId).is('seen_at', null)
+    .in('code', [...definitions.keys()]).order('serial_no').limit(20);
+  if (error) throw error;
+  return (data ?? []).map(({ id, code, payload }) => ({
+    id, code, title: payload.title, description: definitions.get(code)?.description ?? '',
+    imageSrc: achievementImageSrc(payload.image_url), level: payload.level, quantity: payload.quantity,
+    merge: payload.threshold ? { threshold: payload.threshold, sourceImage: achievementImageSrc(payload.source_image) } : undefined,
+  }));
 }
 
 export async function markAchievementsSeen(ids: string[]): Promise<void> {
@@ -102,6 +116,7 @@ export type AchievementRecipient = {
   id: string;
   userId: string;
   earnedAt: string;
+  copies: number;
   profile: Pick<UserProfile, 'id' | 'display_name' | 'avatar_url' | 'role' | 'email' | 'login'> | null;
 };
 
@@ -115,7 +130,7 @@ export async function loadAchievementRecipients(
   const size = Math.max(1, Math.min(100, Math.trunc(pageSize)));
   const { data, error, count } = await supabase
     .from('achievements')
-    .select('id, user_id, earned_at', { count: 'exact' })
+    .select('*', { count: 'exact' })
     .eq('code', code)
     .order('earned_at', { ascending: false, nullsFirst: false })
     .order('id', { ascending: false })
@@ -139,6 +154,7 @@ export async function loadAchievementRecipients(
       id: row.id,
       userId: row.user_id,
       earnedAt: row.earned_at,
+      copies: row.copies ?? 1,
       profile: profileById.get(row.user_id) ?? null,
     })),
   };

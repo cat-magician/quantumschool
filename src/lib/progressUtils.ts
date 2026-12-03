@@ -45,6 +45,7 @@ export type StudentProgressSnapshot = {
   achievementCount: number;
   totalAchievementsPossible: number;
   earnedAchievementCodes: string[];
+  achievements: Achievement[];
   progressPercent: number;
   stage1Score: number | null;
   stage2Score: number | null;
@@ -182,6 +183,7 @@ export function buildStudentProgressSnapshot(
     achievementCount: earnedCodes.length,
     totalAchievementsPossible: achievementCatalog.length,
     earnedAchievementCodes: earnedCodes,
+    achievements: achievements.filter((row) => row.user_id === student.id),
     progressPercent: computeProgressPercent(homeworkPages),
     stage1Score: stage1,
     stage2Score: stage2,

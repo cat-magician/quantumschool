@@ -130,6 +130,8 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
     if (event.target === event.currentTarget && event.animationName === 'achv-panel-out') finishLeave();
   };
 
+  const merge = current.merge;
+  const visibleCopies = merge ? Math.min(merge.threshold, 8) : 0;
   const maskImage = current.imageSrc ? `url(${JSON.stringify(current.imageSrc)})` : undefined;
 
   return (
@@ -155,7 +157,7 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           className="achv-reveal relative text-[15px] font-semibold leading-snug"
           style={cssVars({ '--achv-delay': '120ms' })}
         >
-          <span className="hero-subtitle-gradient">Вы получили новое достижение!</span>
+          <span className="hero-subtitle-gradient">{merge ? `Награда достигла уровня ${current.level}!` : 'Вы получили новое достижение!'}</span>
         </h2>
 
         <div className="achv-stage relative mx-auto mt-1 h-56 w-56 sm:h-60 sm:w-60" aria-hidden>
@@ -189,7 +191,13 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
               />
             ))}
           </div>
-          <div className="achv-float absolute inset-0 flex items-center justify-center">
+          {merge && Array.from({ length: visibleCopies }, (_, i) => {
+            const angle = 2 * Math.PI * i / visibleCopies - Math.PI / 2;
+            return <div key={i} className="achv-merge-copy" style={cssVars({
+              '--start-x': `${Math.cos(angle) * 78}px`, '--start-y': `${Math.sin(angle) * 78}px`,
+            })}><AchievementImage code={current.code} imageSrc={merge.sourceImage} className="w-full h-full" /></div>;
+          })}
+          <div data-merge={merge ? '' : undefined} className="achv-float absolute inset-0 flex items-center justify-center">
             <div className="achv-pop relative h-36 w-36 sm:h-40 sm:w-40">
               <AchievementImage code={current.code} imageSrc={current.imageSrc} className="achv-img h-full w-full" />
               {maskImage && (
@@ -223,6 +231,8 @@ export default function AchievementUnlockDialog({ items, onDismiss, onClosed }: 
           >
             {current.title}
           </p>
+          {merge && <p className="mt-2 text-sm text-cyan-200">Объединение: {merge.threshold} → 1</p>}
+          {(current.quantity ?? 1) > 1 && <p className="mt-1 text-sm text-violet-200">Получено копий · {current.quantity}</p>}
           {current.description && (
             <p
               className="achv-reveal mt-3 text-[15px] leading-relaxed text-slate-300 text-pretty break-words"

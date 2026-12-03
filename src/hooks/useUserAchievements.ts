@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ACHIEVEMENT_CHECK_EVENT, loadAchievementCatalog } from '../lib/achievementApi';
-import { achievementImageSrc } from '../lib/achievementUtils';
+import { achievementStacks } from '../lib/achievementUtils';
 import { supabase } from '../lib/supabase';
 
 export type UserAchievement = {
@@ -10,6 +10,8 @@ export type UserAchievement = {
   description: string;
   imageSrc: string | null;
   earnedAt: string;
+  level?: number;
+  quantity?: number;
 };
 
 type State = {
@@ -54,7 +56,7 @@ export function useUserAchievements(userId: string | undefined) {
         const [{ data: rows, error: rowsError }, definitions] = await Promise.all([
           supabase
             .from('achievements')
-            .select('id, code, earned_at')
+            .select('*')
             .eq('user_id', userId)
             .not('code', 'is', null)
             .order('earned_at', { ascending: false, nullsFirst: false })
@@ -69,14 +71,13 @@ export function useUserAchievements(userId: string | undefined) {
         for (const row of rows ?? []) {
           const definition = byCode.get(row.code);
           if (!definition) continue;
-          items.push({
-            id: row.id,
-            code: definition.code,
-            title: definition.title,
-            description: definition.description,
-            imageSrc: achievementImageSrc(definition.image_url),
-            earnedAt: row.earned_at,
-          });
+          for (const stack of achievementStacks(definition, row.copies)) {
+            items.push({
+              ...stack, id: `${row.id}-${stack.level}`, code: definition.code,
+              level: definition.repeatable ? stack.level : undefined,
+              description: definition.description, earnedAt: row.earned_at,
+            });
+          }
         }
 
         if (active) setState({ userId, items, loading: false, error: false });

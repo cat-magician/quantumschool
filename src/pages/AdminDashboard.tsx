@@ -119,7 +119,7 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
         badge: ungradedCount != null && ungradedCount > 0 ? ungradedCount : undefined,
       },
       { id: 'statistics', icon: BarChart3, label: 'Статистика' },
-      { id: 'achievements', icon: Medal, label: 'Награды', superAdminOnly: true },
+      { id: 'achievements', icon: Medal, label: 'Награды' },
       { id: 'site', icon: Globe, label: 'Контент', superAdminOnly: true },
     ],
     [ungradedCount],
@@ -572,7 +572,7 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
           )}
           {tab === 'statistics' && <StatisticsTab isSuperAdmin={superAdminGate} />}
           {tab === 'site' && superAdminGate && <SiteContentTab />}
-          {tab === 'achievements' && superAdminGate && <AchievementsGrantTab />}
+          {tab === 'achievements' && <AchievementsGrantTab superAdmin={superAdminGate} />}
         </div>
       </main>
       {user && <AchievementUnlockHost userId={user.id} />}

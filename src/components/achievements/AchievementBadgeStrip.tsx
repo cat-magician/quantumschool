@@ -1,6 +1,7 @@
 import type { Achievement, AchievementDefinition } from '../../lib/types';
 import {
   achievementImageSrc,
+  achievementStacks,
   earnedAchievementDates,
   formatAchievementsProgress,
 } from '../../lib/achievementUtils';
@@ -53,13 +54,18 @@ export default function AchievementBadgeStrip({
 
   return (
     <div className={`${wrap ? 'flex flex-wrap' : 'inline-flex'} items-center gap-2 ${className}`}>
-      {shown.map((definition) => {
-        const isEarned = earned.has(definition.code);
+      {shown.map((base) => {
+        const isEarned = earned.has(base.code);
+        const row = isEarned && base.repeatable
+          ? achievements.find((a) => a.user_id === userId && a.code === base.code) : undefined;
+        const stack = row && achievementStacks(base, row.copies)[0];
+        const definition = stack ? { ...base, title: `${stack.title} · Ур. ${stack.level} ×${stack.quantity}` } : base;
         if (showHints) {
           return (
             <AchievementBadgeWithHint
               key={definition.code}
               definition={definition}
+              imageSrc={stack?.imageSrc}
               earned={isEarned}
               earnedAt={dates?.get(definition.code) ?? null}
               sizeClass={BADGE_SIZE_CLASS[size]}
@@ -70,7 +76,7 @@ export default function AchievementBadgeStrip({
           <span key={definition.code} title={definition.title} className="shrink-0">
             <AchievementImage
               code={definition.code}
-              imageSrc={achievementImageSrc(definition.image_url)}
+              imageSrc={stack?.imageSrc ?? achievementImageSrc(definition.image_url)}
               earned={isEarned}
               className={`block ${BADGE_SIZE_CLASS[size]}`}
             />

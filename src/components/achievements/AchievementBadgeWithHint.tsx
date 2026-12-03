@@ -12,11 +12,13 @@ function formatEarnedDate(iso: string) {
 
 export default function AchievementBadgeWithHint({
   definition,
+  imageSrc,
   earned,
   earnedAt = null,
   sizeClass,
 }: {
   definition: AchievementDefinition;
+  imageSrc?: string | null;
   earned: boolean;
   earnedAt?: string | null;
   sizeClass: string;
@@ -35,7 +37,7 @@ export default function AchievementBadgeWithHint({
       >
         <AchievementImage
           code={definition.code}
-          imageSrc={achievementImageSrc(definition.image_url)}
+          imageSrc={imageSrc ?? achievementImageSrc(definition.image_url)}
           earned={earned}
           className={`block ${sizeClass}`}
         />

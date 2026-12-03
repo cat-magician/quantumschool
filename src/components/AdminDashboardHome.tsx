@@ -88,12 +88,12 @@ export default function AdminDashboardHome({
       description: 'Заявки и назначение в группы',
       tab: 'teachers',
     });
-    actions.push({
-      label: 'Награды',
-      description: 'Персональные достижения для учеников и сотрудников',
-      tab: 'achievements',
-    });
   }
+  actions.push({
+    label: 'Награды',
+    description: 'Персональные достижения для учеников и сотрудников',
+    tab: 'achievements',
+  });
 
   return (
     <div className="max-w-2xl mx-auto space-y-5 py-4 sm:py-6">
