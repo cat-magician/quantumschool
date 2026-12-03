@@ -16,7 +16,7 @@ export default function AchievementBadgeWithHint({ item, showHints, sizeClass, o
         className="block rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"
         onClick={onOpen}
         aria-haspopup="dialog"
-        aria-label={item.level ? `${item.title}, уровень ${item.level}, копий: ${item.quantity}` : item.title}
+        aria-label={item.level ? `${item.title}. Получено достижение ${item.level}-го уровня` : item.title}
         title={showHints ? undefined : item.title}
       >
         <AchievementImage

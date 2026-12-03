@@ -1,10 +1,9 @@
-import { useState } from 'react';
-import { ArrowRight, ChevronRight, Loader2, Medal, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, Loader2, Medal, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useUserAchievements, type UserAchievement } from '../../hooks/useUserAchievements';
 import AchievementImage from './AchievementImage';
 
-import { achievementDate } from '../../lib/achievementUtils';
 import AchievementDetailDialog from './AchievementDetailDialog';
 
 /** На главной — последние награды, в профиле — полная личная коллекция. */
@@ -36,14 +35,43 @@ export function UserAchievementsContent({
   const [selected, setSelected] = useState<UserAchievement | null>(null);
   const visible = compact ? items.slice(0, 3) : items;
 
+  const track = useRef<HTMLUListElement>(null);
+  const [edges, setEdges] = useState({ previous: false, next: false });
+  useEffect(() => {
+    const list = track.current;
+    if (!list) return;
+    const measure = () => setEdges({
+      previous: list.scrollLeft > 1,
+      next: list.scrollLeft + list.clientWidth < list.scrollWidth - 1,
+    });
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    list.addEventListener('scroll', measure, { passive: true });
+    measure();
+    return () => { observer.disconnect(); list.removeEventListener('scroll', measure); };
+  }, [visible.length]);
+  const slide = (direction: number) => {
+    const list = track.current;
+    const card = list?.firstElementChild;
+    if (!list || !card) return;
+    const step = card.getBoundingClientRect().width + parseFloat(getComputedStyle(list).columnGap);
+    list.scrollBy({ left: direction * step, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
+
   return (
-    <section id={compact ? undefined : 'achievements'} className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 sm:p-5">
+    <section id={compact ? undefined : 'achievements'} className="min-w-0 rounded-2xl border border-white/10 bg-slate-900/60 p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
           <Medal className="h-4 w-4 text-violet-300" aria-hidden />
           Мои достижения
           {items.length > 0 && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-xs tabular-nums text-violet-200">{items.length}</span>}
         </h2>
+        {visible.length > 1 && (edges.previous || edges.next) && (
+          <div className="ml-auto flex gap-1">
+            <button type="button" aria-label="Предыдущая награда" disabled={!edges.previous} onClick={() => slide(-1)} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-violet-200 hover:bg-white/5 disabled:opacity-30"><ChevronLeft size={18} /></button>
+            <button type="button" aria-label="Следующая награда" disabled={!edges.next} onClick={() => slide(1)} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-violet-200 hover:bg-white/5 disabled:opacity-30"><ChevronRight size={18} /></button>
+          </div>
+        )}
         {compact && (
           <Link to="/profile" className="inline-flex min-h-9 items-center gap-1 text-xs text-blue-300 transition-colors hover:text-blue-200">
             Все в профиле
@@ -63,25 +91,17 @@ export function UserAchievementsContent({
           <p className="mt-1 text-xs leading-relaxed text-slate-500">Здесь появятся ваши персональные награды.</p>
         </div>
       ) : visible.length > 0 ? (
-        <ul className="grid min-w-0 grid-cols-1 gap-2">
-          {visible.map((item) => {
-            const date = achievementDate(item.earnedAt);
-            return (
-              <li key={item.id} className="min-w-0">
-                <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item)}
-                  className="flex w-full items-center gap-3 rounded-xl border border-white/10 bg-slate-950/40 p-3 text-left hover:border-violet-400/40 hover:bg-violet-500/5 focus-visible:ring-2 focus-visible:ring-violet-300 sm:gap-4">
-                  <AchievementImage code={item.code} imageSrc={item.imageSrc} className={`shrink-0 ${compact ? 'h-14 w-14' : 'h-16 w-16 sm:h-20 sm:w-20'}`} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block break-words font-semibold leading-snug text-white">{item.title}</span>
-                    {item.level && <span className="mt-1 block text-xs text-violet-300">Уровень {item.level} · ×{item.quantity}</span>}
-                    {item.description && <span className="mt-1 line-clamp-2 break-words text-sm leading-relaxed text-slate-300">{item.description}</span>}
-                    {date && <time dateTime={item.earnedAt} className="mt-1 block text-xs text-slate-400">Получено {date}</time>}
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-                </button>
-              </li>
-            );
-          })}
+        <ul ref={track} aria-label="Коллекция достижений" className="grid auto-cols-[min(13rem,85%)] grid-flow-col gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory py-1">
+          {visible.map((item) => (
+            <li key={item.id} className="min-w-0 snap-start">
+              <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item)}
+                className="flex h-52 w-full flex-col items-center justify-center gap-2 rounded-2xl border border-white/10 bg-slate-950/40 p-3 text-center hover:border-violet-400/40 hover:bg-violet-500/5 focus-visible:outline-violet-300 focus-visible:-outline-offset-2">
+                <AchievementImage code={item.code} imageSrc={item.imageSrc} className="h-24 w-24 shrink-0" />
+                <span className="line-clamp-2 break-words font-semibold leading-snug text-white">{item.title}</span>
+                {item.level && <span className="text-xs text-violet-300">Получено достижение {item.level}-го уровня</span>}
+              </button>
+            </li>
+          ))}
         </ul>
       ) : null}
 

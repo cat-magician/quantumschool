@@ -324,7 +324,12 @@ export default function AchievementsGrantTab({ superAdmin = true }: { superAdmin
         </section>
       </div>
 
-      {selectedDefinition && <AchievementRecipientsPanel definition={selectedDefinition} refreshKey={recipientsRefreshKey} />}
+      {selectedDefinition && <AchievementRecipientsPanel definition={selectedDefinition} refreshKey={recipientsRefreshKey}
+        onCopiesRevoked={(userId) => {
+          invalidateRecentAchievementImagesCache(userId);
+          requestAchievementCheck();
+          void refreshCounts(definitions);
+        }} />}
 
       {!isAutomatic && <>
       <section className="rounded-2xl border border-white/10 bg-slate-900/50 p-5 sm:p-6 space-y-4" aria-labelledby="award-recipients-title">

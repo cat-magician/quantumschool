@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Users } from 'lucide-rea
 import { loadAchievementRecipients, type AchievementRecipient } from '../../lib/achievementApi';
 import type { AchievementDefinition, UserRole } from '../../lib/types';
 import { profileAccountLabel, profileDisplayName } from '../../lib/profileUtils';
+import RevokeAchievementCopies from './RevokeAchievementCopies';
 import UserAvatar from '../UserAvatar';
 
 const PAGE_SIZE = 50;
@@ -28,9 +29,11 @@ function earnedDate(iso: string): string {
 export default function AchievementRecipientsPanel({
   definition,
   refreshKey = 0,
+  onCopiesRevoked,
 }: {
   definition: AchievementDefinition;
   refreshKey?: number;
+  onCopiesRevoked?: (userId: string) => void;
 }) {
   const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -101,6 +104,10 @@ export default function AchievementRecipientsPanel({
                     {definition.repeatable && <p className="mt-1 text-xs text-violet-300">Выдано копий · {copies}</p>}
                     {account && <p className="mt-0.5 break-all text-xs text-slate-500">{account}</p>}
                     <time dateTime={earnedAt} className="mt-1 block text-[11px] text-slate-500">Выдано {earnedDate(earnedAt)}</time>
+                    {definition.repeatable && !definition.is_system && onCopiesRevoked && (
+                      <RevokeAchievementCopies definition={definition} awardId={id} recipientName={name} copies={copies}
+                        onSaved={() => { setRetry((value) => value + 1); onCopiesRevoked(userId); }} />
+                    )}
                   </div>
                 </li>
               );

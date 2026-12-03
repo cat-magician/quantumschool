@@ -4298,6 +4298,7 @@ CREATE TABLE IF NOT EXISTS private.repeat_award_requests (
   actor uuid NOT NULL, request_id uuid NOT NULL, result jsonb NOT NULL,
   PRIMARY KEY (actor, request_id)
 );
+ALTER TABLE private.repeat_award_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.repeat_award_requests FROM PUBLIC, anon, authenticated;
 
 -- Emit each stage of a cascade in order. Appending a tier also promotes
@@ -4325,7 +4326,7 @@ BEGIN
       INSERT INTO public.achievement_level_notices (user_id, code, payload)
       VALUES (p_person, p_def.code, jsonb_build_object(
         'title', tier->>'title', 'image_url', tier->>'image_url', 'level', step + 1,
-        'source_image', previous_image, 'threshold', threshold, 'quantity', created));
+        'source_image', previous_image, 'threshold', threshold, 'quantity', created, 'tier_end', p_after));
       merged := true;
     END IF;
     previous_image := tier->>'image_url';
@@ -4405,7 +4406,7 @@ BEGIN
     IF NOT private.record_award_merges(person, definition, total - p_quantity, total, idx) THEN
       INSERT INTO public.achievement_level_notices(user_id, code, payload)
       VALUES (person, p_code, jsonb_build_object('title', definition.title, 'image_url', definition.image_url,
-        'level', 1, 'quantity', p_quantity));
+        'level', 1, 'quantity', p_quantity, 'tier_end', total));
     END IF;
     awards := awards + 1;
   END LOOP;
@@ -4428,6 +4429,78 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.mark_achievements_seen(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.mark_achievements_seen(uuid[]) TO authenticated;
+-- Reduce a recipient's balance in original copies. The row id and the displayed
+-- balance protect the preview from concurrent grants or another correction.
+CREATE OR REPLACE FUNCTION public.revoke_repeatable_copies(
+  p_code text, p_award_id uuid, p_expected integer, p_quantity integer, p_request_id uuid
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  held public.achievements;
+  definition public.achievement_definitions;
+  remaining integer;
+  tier_stock integer;
+  tier_number integer := 1;
+  tier jsonb;
+  result jsonb;
+BEGIN
+  IF NOT private.is_staff() THEN RAISE EXCEPTION 'forbidden'; END IF;
+  IF p_request_id IS NULL OR p_code IS NULL OR p_award_id IS NULL OR p_quantity IS NULL
+    OR p_expected IS NULL OR p_quantity NOT BETWEEN 1 AND p_expected THEN
+    RAISE EXCEPTION 'Проверьте количество копий';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_request_id::text, 0));
+  SELECT r.result INTO result FROM private.repeat_award_requests r
+    WHERE actor = auth.uid() AND request_id = p_request_id;
+  IF FOUND THEN
+    IF result->>'award_id' IS DISTINCT FROM p_award_id::text OR
+       (result->>'removed')::integer IS DISTINCT FROM p_quantity THEN
+      RAISE EXCEPTION 'Этот запрос уже выполнен с другими параметрами';
+    END IF;
+    RETURN result;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_code, 1));
+  SELECT * INTO definition FROM public.achievement_definitions WHERE code = p_code FOR UPDATE;
+  IF NOT FOUND OR NOT definition.repeatable OR definition.is_system OR p_code = 'no_tails' THEN
+    RAISE EXCEPTION 'Отозвать копии можно только у повторяемой ручной награды';
+  END IF;
+  SELECT * INTO held FROM public.achievements WHERE id = p_award_id AND code = p_code FOR UPDATE;
+  IF NOT FOUND OR held.copies <> p_expected THEN RAISE EXCEPTION 'Количество копий изменилось. Обновите список получателей'; END IF;
+  remaining := held.copies - p_quantity;
+  IF remaining = 0 THEN
+    DELETE FROM public.achievements WHERE id = held.id;
+  ELSE
+    UPDATE public.achievements SET copies = remaining WHERE id = held.id;
+  END IF;
+
+  -- Each new notice records the cumulative number earned at its own tier.
+  -- Older notices lack this boundary. Retire pending legacy celebrations
+  -- for this recipient and template when their balance is corrected.
+  UPDATE public.achievement_level_notices SET seen_at = now()
+    WHERE user_id = held.user_id AND code = p_code AND seen_at IS NULL AND NOT (payload ? 'tier_end');
+  tier_stock := remaining;
+  LOOP
+    UPDATE public.achievement_level_notices
+      SET seen_at = CASE WHEN tier_stock <= (payload->>'tier_end')::integer - (payload->>'quantity')::integer THEN now() END,
+          payload = CASE WHEN tier_stock > (payload->>'tier_end')::integer - (payload->>'quantity')::integer
+            THEN payload || jsonb_build_object('tier_end', tier_stock, 'quantity',
+              (payload->>'quantity')::integer - ((payload->>'tier_end')::integer - tier_stock))
+            ELSE payload END
+      WHERE user_id = held.user_id AND code = p_code AND seen_at IS NULL
+        AND (payload->>'level')::integer = tier_number AND (payload->>'tier_end')::integer > tier_stock;
+    tier := definition.levels->(tier_number - 1);
+    EXIT WHEN tier IS NULL;
+    tier_stock := tier_stock / (tier->>'threshold')::integer;
+    tier_number := tier_number + 1;
+  END LOOP;
+  result := jsonb_build_object('ok', true, 'award_id', held.id, 'removed', p_quantity, 'remaining', remaining);
+  INSERT INTO private.repeat_award_requests VALUES (auth.uid(), p_request_id, result);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.revoke_repeatable_copies(text,uuid,integer,integer,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.revoke_repeatable_copies(text,uuid,integer,integer,uuid) TO authenticated;
+
 -- repeatable-achievements:end
 
 -- Уже зачисленные ученики получают награду сразу при прогоне схемы.

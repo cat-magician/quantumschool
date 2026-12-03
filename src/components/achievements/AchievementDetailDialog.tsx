@@ -34,7 +34,7 @@ export default function AchievementDetailDialog({ item, onClose }: { item: Achie
         </button>
         <AchievementImage code={item.code} imageSrc={item.imageSrc} earned={item.earned} className="mx-auto h-40 w-40 sm:h-52 sm:w-52" />
         <h2 id={titleId} className="break-words text-xl font-bold">{item.title}</h2>
-        {item.level && <p className="text-sm text-violet-200">Уровень {item.level} · ×{item.quantity}</p>}
+        {item.level && <p className="text-sm text-violet-200">Получено достижение {item.level}-го уровня</p>}
         {item.description && <p className="whitespace-pre-wrap break-words leading-relaxed text-slate-200">{item.description}</p>}
         {item.earned === false ? <p className="text-sm text-slate-400">Ещё не получено</p> :
           date && <time dateTime={item.earnedAt ?? undefined} className="block text-sm text-slate-400">Получено {date}</time>}

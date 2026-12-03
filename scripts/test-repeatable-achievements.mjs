@@ -76,5 +76,43 @@ try {
   await db.exec('RESET ROLE');
   const held = await db.query('SELECT code,copies FROM achievements ORDER BY code');
   assert.deepEqual(held.rows,[{code:'old',copies:3},{code,copies:12}]);
+  const award = (await db.query('SELECT id FROM achievements WHERE user_id=$1 AND code=$2', [student, code])).rows[0].id;
+  async function revoke(expected, qty, request = randomUUID(), id = award, target = code) {
+    return (await db.query('SELECT public.revoke_repeatable_copies($1,$2,$3,$4,$5) AS result',
+      [target,id,expected,qty,request])).rows[0].result;
+  }
+  await login(student);
+  await assert.rejects(revoke(12,1), /forbidden/);
+  await login(admin);
+  await assert.rejects(revoke(12,1,randomUUID(),award,'system'), /только у повторяемой/);
+  await assert.rejects(revoke(12,13), /количество/);
+  const correction = randomUUID();
+  assert.equal((await revoke(12,10,correction)).remaining,2);
+  assert.equal((await revoke(12,10,correction)).remaining,2);
+  await assert.rejects(revoke(12,1), /изменилось/);
+  await login(student);
+  assert.deepEqual((await notices()).filter((r) => r.title !== 'Свет').map((r) => r.level), []);
+  await login(admin);
+  await revoke(2,2);
+  await grant([student], 1, levels);
+  await grant([student], 1, levels);
+  await grant([student], 1, levels);
+  await db.exec('RESET ROLE');
+  const newId = (await db.query('SELECT id FROM achievements WHERE user_id=$1 AND code=$2', [student, code])).rows[0].id;
+  await login(admin);
+  await revoke(3,1,randomUUID(),newId);
+  await login(student);
+  assert.deepEqual((await notices()).filter((r) => r.title === 'Фотоны').map((r) => r.quantity), [1,1]);
+  await login(admin);
+  await revoke(2,2,randomUUID(),newId);
+  await grant([student],5,[],randomUUID(),'batch');
+  await db.exec('RESET ROLE');
+  const batchId = (await db.query("SELECT id FROM achievements WHERE code='batch'")).rows[0].id;
+  assert.equal((await db.query('SELECT copies FROM achievements WHERE code=$1',[code])).rows.length,0);
+  await login(admin);
+  await revoke(5,2,randomUUID(),batchId,'batch');
+  await login(student);
+  assert.equal((await notices()).at(-1).quantity,3);
+  console.log('OK: correction, downgrade 3 to 2, stale balances, independent notices, retry and full removal');
   console.log('OK: staff access, unique requests, multi-level grants, retroactive merges, legacy copy, private notices and acknowledgement');
 } finally { await db.close(); }

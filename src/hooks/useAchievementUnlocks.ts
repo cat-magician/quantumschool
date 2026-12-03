@@ -61,6 +61,12 @@ export function useAchievementUnlocks(userId: string | undefined) {
         .map((row) => toAchievementUnlock(row, catalog))
         .filter((item): item is AchievementUnlock => item !== null);
       fresh.push(...levels.filter((notice) => !knownIds.current.has(notice.id)));
+      const pendingLevels = new Map(levels.map((item) => [item.id, item]));
+      setQueue((current) => current.flatMap((item) => {
+        if (!item.level) return [item];
+        const pending = pendingLevels.get(item.id);
+        return pending ? [pending] : [];
+      }));
       if (fresh.length === 0) return;
       invalidateRecentAchievementImagesCache(userId);
       for (const item of fresh) knownIds.current.add(item.id);
