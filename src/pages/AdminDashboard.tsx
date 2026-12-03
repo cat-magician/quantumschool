@@ -157,7 +157,6 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
     const params = adminDashboardStateToSearchParams(
       normalizeAdminDashboardState({ tab, selectionSubTab }, superAdminGate),
     );
-
     // Как в кабинете ученика: адрес сменился снаружи («Назад»), а состояние
     // ещё старое — его догонит эффект выше, писать сейчас нельзя.
     const stateKey = params.toString();
@@ -166,6 +165,13 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
     urlSyncRef.current = { stateKey, search };
     if (previous && previous.stateKey === stateKey && previous.search !== search) return;
 
+    if (tab === 'statistics' && searchParams.get('tab') === 'statistics') {
+      for (const key of ['group', 'grade', 'rank', 'award', 'sort']) {
+        const value = searchParams.get(key);
+        if (value) params.set(key, value);
+      }
+    }
+
     if (!dashboardSearchParamsEqual(params, searchParams)) {
       // Переход по разделам — шаг истории, чтобы «Назад» на телефоне
       // возвращала в прошлый раздел; уточнение адреса — замена.
@@ -173,7 +179,7 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
         parseAdminDashboardSearchParams(searchParams) ?? defaultAdminDashboardState(),
         superAdminGate,
       );
-      const navigation = !dashboardSearchParamsEqual(adminDashboardStateToSearchParams(urlState), params);
+      const navigation = adminDashboardStateToSearchParams(urlState).toString() !== stateKey;
       setSearchParams(params, { replace: !navigation });
       if (navigation) window.scrollTo({ top: 0, behavior: 'instant' });
     }
@@ -570,7 +576,9 @@ export default function AdminDashboard({ isSuperAdmin }: { isSuperAdmin: boolean
               }}
             />
           )}
-          {tab === 'statistics' && <StatisticsTab isSuperAdmin={superAdminGate} />}
+          {tab === 'statistics' && user && (
+            <StatisticsTab key={`${user.id}-${superAdminGate}`} userId={user.id} isSuperAdmin={superAdminGate} />
+          )}
           {tab === 'site' && superAdminGate && <SiteContentTab />}
           {tab === 'achievements' && <AchievementsGrantTab superAdmin={superAdminGate} />}
         </div>

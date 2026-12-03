@@ -1,0 +1,157 @@
+.gradebook-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .5rem;
+}
+
+.gradebook-filters :is(.gradebook-select, .gradebook-search) { flex: 0 1 11rem; }
+.gradebook-filters .gradebook-search { flex-basis: 14rem; }
+
+.gradebook-scroll {
+  container-type: inline-size;
+  overflow: auto;
+  max-block-size: max(24rem, 72vh);
+  border-top: 1px solid #334155;
+  scrollbar-color: #475569 #0f172a;
+}
+
+.gradebook-scroll:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: -2px;
+}
+
+.gradebook-table {
+  --name-width: 13rem;
+  --count-width: 4.5rem;
+  --average-width: 5rem;
+  --review-width: 6rem;
+  --work-width: 8rem;
+  --award-width: 15rem;
+  width: 100%;
+  min-width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: .875rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+}
+
+.gradebook-name-col { width: var(--name-width); }
+.gradebook-table.gradebook-overview { min-width: 35rem; }
+.gradebook-overview thead th:first-child { width: var(--name-width); }
+.gradebook-group-link {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  text-align: left;
+  color: #93c5fd;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.gradebook-group-link:hover { color: #dbeafe; }
+.gradebook-group-link:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+
+.gradebook-table :is(th, td) {
+  padding: .5rem .4rem;
+  text-align: center;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.gradebook-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #1e293b;
+  color: #cbd5e1;
+  font-weight: 500;
+  border-bottom: 1px solid #334155;
+}
+
+.gradebook-subhead {
+  display: block;
+  margin-top: .125rem;
+  color: #94a3b8;
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+.gradebook-table th:first-child {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  padding-inline: 1rem .5rem;
+  border-right: 1px solid #334155;
+}
+
+.gradebook-table thead th:first-child { z-index: 3; }
+.gradebook-table th.gradebook-sort-head { padding: 0; height: 1px; }
+.gradebook-sort-head button {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 2.75rem;
+  padding: .5rem .25rem;
+  text-align: inherit;
+  overflow-wrap: normal;
+}
+.gradebook-sort-head:first-child button { padding-left: 1rem; }
+.gradebook-sort-head button:hover { background: #29394e; color: white; }
+.gradebook-sort-head button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
+.gradebook-sort-head[aria-sort] { box-shadow: inset 0 -2px #60a5fa; }
+.gradebook-sort-head[aria-sort] button::after {
+  content: '';
+  position: absolute;
+  top: .25rem;
+  right: .25rem;
+  border-inline: .23rem solid transparent;
+  border-bottom: .28rem solid #93c5fd;
+}
+.gradebook-sort-head[aria-sort="descending"] button::after {
+  border-bottom: 0;
+  border-top: .28rem solid #93c5fd;
+}
+.gradebook-sort-head:first-child[aria-sort] button::after {
+  position: static;
+  display: inline-block;
+  margin-left: .35rem;
+  vertical-align: .2em;
+}
+.gradebook-table tbody th { z-index: 1; background: #0f172a; }
+.gradebook-table .gradebook-work { border-left: 1px solid #263449; }
+.gradebook-table tbody tr + tr > * { border-top: 1px solid #263449; }
+.gradebook-table tbody tr:hover > * { background: #182438; }
+
+@container (min-width: 40.01rem) and (max-width: 64rem) {
+  .gradebook-table {
+    --name-width: 10rem;
+    --count-width: 3.6rem;
+    --average-width: 4rem;
+    --review-width: 5rem;
+    --work-width: 6.65rem;
+  }
+}
+
+@container (max-width: 40rem) {
+  .gradebook-table {
+    --name-width: clamp(5.5rem, 32cqi, 11rem);
+    --count-width: 3.2rem;
+    --average-width: 3.85rem;
+    --review-width: 4.7rem;
+    --work-width: 7.5rem;
+  }
+  .gradebook-sort-head button { padding-inline: .12rem; }
+  .gradebook-table tbody th:first-child { padding-inline: .65rem .35rem; }
+  .gradebook-sort-head:first-child button { padding-left: .65rem; }
+  .gradebook-table :is(th, td) { padding-inline: .25rem; }
+}
+
+@media (max-width: 639px) {
+  .gradebook-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gradebook-filters .gradebook-search { grid-column: 1 / -1; }
+  .gradebook-filters button { justify-self: start; }
+}

@@ -1,736 +1,320 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Award, BarChart3, ChevronDown, Filter, Loader2, Search, TrendingUp, Users, X,
-} from 'lucide-react';
-import { FormSelect } from '../../components/FormControls';
-import { supabase } from '../../lib/supabase';
-import { useAuth } from '../../lib/AuthContext';
-import UserAvatar from '../../components/UserAvatar';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ChevronDown, Loader2, Search } from 'lucide-react';
+import { pluralRu } from '../../lib/dateTimeInput';
+import { loadHomeworkGradebook, type GradebookData, type GradebookPage, type GradebookRow } from '../../lib/homeworkGradebook';
+import { metricLabels, metricValue, rankings, studentJournal, summarizeGroup, type JournalEntry, type Metric, type SortKey } from '../../lib/gradebookView';
+import { formatDueDate, isOverdue } from '../../lib/homeworkUtils';
+import { textMatches } from '../../lib/listFilters';
 import { formatLastSeen } from '../../lib/profileUtils';
-import {
-  buildGroupsWithDetails,
-  groupsForTeacher,
-  loadGroupTeachers,
-  type GroupWithDetails,
-  type StudentRow,
-} from '../../lib/groupUtils';
-import {
-  aggregateSnapshots,
-  breakdownByGrade,
-  breakdownByGroup,
-  filterSnapshots,
-  formatRankMetricValue,
-  groupAverageProgress,
-  HOMEWORK_STATUS_COLORS,
-  HOMEWORK_STATUS_LABELS,
-  RANK_METRIC_OPTIONS,
-  rankStudents,
-  sortGradeLabels,
-  type RankMetric,
-  type StudentProgressSnapshot,
-  buildStudentProgressSnapshot,
-} from '../../lib/progressUtils';
-import { formatHomeworkScoreShort, formatHomeworkScoreValue } from '../../lib/homeworkUtils';
-import AchievementBadgeStrip from '../../components/achievements/AchievementBadgeStrip';
-import { loadAchievementCatalog } from '../../lib/achievementApi';
-import type { Achievement, CourseProgress, Group, GroupMember, HomeworkPage, HomeworkPageSubmission, UserProfile } from '../../lib/types';
+import { sortGradeLabels, type HomeworkPageProgress } from '../../lib/progressUtils';
+import { SCHOOL_TIME_ZONE } from '../../lib/schoolTime';
+import './StatisticsTab.css';
 
-const STATS_AUTO_REFRESH_MS = 60_000;
+const REFRESH_MS = 60_000;
+const scoreFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const deadlineFormat = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: SCHOOL_TIME_ZONE, day: 'numeric', month: 'short',
+});
+const fieldClass = 'h-11 w-full rounded-xl border border-slate-700 bg-slate-900 text-sm text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400';
+const actionClass = 'min-h-11 rounded-lg px-2 text-sm font-medium text-blue-300 hover:text-blue-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400';
+const journalMetrics: Metric[] = ['handedIn', 'missing', 'average', 'awaitingReview', 'awardCount'];
+const secondaryMetrics: Metric[] = ['progress', 'selection'];
+const workRankingMetrics: Metric[] = ['average', 'handedIn', 'gradedCount', 'progress'];
+const awardRankingMetrics: Metric[] = ['awardCount', 'awardCopies'];
+const selectionMetrics: Metric[] = ['selection', 'stage1', 'stage2'];
 
-export default function StatisticsTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
-  const { user } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [snapshots, setSnapshots] = useState<StudentProgressSnapshot[]>([]);
-  const [groups, setGroups] = useState<GroupWithDetails[]>([]);
-  const [allGroups, setAllGroups] = useState<Group[]>([]);
-  const [rankMetric, setRankMetric] = useState<RankMetric>('avg_score');
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [teacherGroupId, setTeacherGroupId] = useState<string | null>(null);
-  const [groupFilter, setGroupFilter] = useState<string>('all');
-  const [gradeFilter, setGradeFilter] = useState<string>('all');
-  const [achievementTotal, setAchievementTotal] = useState(0);
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const load = async ({ silent = false }: { silent?: boolean } = {}) => {
-    if (!user) return;
-    if (silent) setRefreshing(true);
-    else setLoading(true);
-
-    const [enrolledRes, pagesRes, subsRes, progressRes, achievementsRes, groupsRes, membersRes, gtRows, achievementCatalog] =
-      await Promise.all([
-        supabase.from('user_profiles').select('*').eq('role', 'student').eq('is_enrolled', true).order('display_name'),
-        supabase.from('homework_pages').select('id, title, due_at, max_score, group_ids').eq('is_published', true).order('due_at'),
-        supabase.from('homework_page_submissions').select('*'),
-        supabase.from('course_progress').select('*'),
-        supabase.from('achievements').select('*'),
-        supabase.from('groups').select('*').eq('group_type', 'teacher').order('name'),
-        supabase.from('group_members').select('*'),
-        loadGroupTeachers(supabase),
-        loadAchievementCatalog(),
-      ]);
-
-    const enrolled = (enrolledRes.data ?? []) as UserProfile[];
-    const publishedPages = (pagesRes.data ?? []) as Pick<HomeworkPage, 'id' | 'title' | 'due_at' | 'max_score' | 'group_ids'>[];
-    const submissions = (subsRes.data ?? []) as HomeworkPageSubmission[];
-    const modules = (progressRes.data ?? []) as CourseProgress[];
-    const achievements = (achievementsRes.data ?? []) as Achievement[];
-    const rawGroups = (groupsRes.data ?? []) as Group[];
-    const members = (membersRes.data ?? []) as GroupMember[];
-
-    const profileMap = Object.fromEntries(enrolled.map((s) => [s.id, s as StudentRow]));
-    const visibleGroups = isSuperAdmin ? rawGroups : groupsForTeacher(rawGroups, gtRows, user.id);
-    const groupDetails = buildGroupsWithDetails(visibleGroups, gtRows, members, profileMap);
-    const memberGroup = new Map(members.map((m) => [m.user_id, m.group_id]));
-    const groupNameById = Object.fromEntries(rawGroups.map((g) => [g.id, g.name]));
-
-    const studentIds = isSuperAdmin
-      ? enrolled.map((s) => s.id)
-      : [...new Set(members.filter((m) => visibleGroups.some((g) => g.id === m.group_id)).map((m) => m.user_id))];
-
-    const snaps = studentIds
-      .map((id) => {
-        const student = profileMap[id];
-        if (!student) return null;
-        const gid = memberGroup.get(id) ?? null;
-        return buildStudentProgressSnapshot(
-          student,
-          publishedPages,
-          submissions,
-          modules,
-          achievements,
-          gid,
-          gid ? groupNameById[gid] ?? null : null,
-          achievementCatalog,
-        );
-      })
-      .filter(Boolean) as StudentProgressSnapshot[];
-
-    setAllGroups(rawGroups);
-    setGroups(groupDetails);
-    setSnapshots(snaps);
-    setAchievementTotal(achievementCatalog.length);
-    if (!isSuperAdmin && visibleGroups.length > 0) {
-      setTeacherGroupId((prev) =>
-        (prev && visibleGroups.some((g) => g.id === prev) ? prev : visibleGroups[0].id),
-      );
-    }
-
-    if (silent) setRefreshing(false);
-    else setLoading(false);
-  };
-
-  const loadRef = useRef(load);
-  loadRef.current = load;
-
-  useEffect(() => { load(); }, [isSuperAdmin, user?.id]);
-
-  useEffect(() => {
-    if (!user) return;
-    const refresh = () => loadRef.current({ silent: true });
-    const intervalId = window.setInterval(refresh, STATS_AUTO_REFRESH_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [user?.id, isSuperAdmin]);
-
-  const gradeOptions = useMemo(() => {
-    const labels = new Set(snapshots.map((s) => s.gradeLabel));
-    return sortGradeLabels([...labels]);
-  }, [snapshots]);
-
-  const groupCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of snapshots) {
-      const key = s.groupId ?? 'none';
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [snapshots]);
-
-  const gradeCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of snapshots) {
-      counts.set(s.gradeLabel, (counts.get(s.gradeLabel) ?? 0) + 1);
-    }
-    return counts;
-  }, [snapshots]);
-
-  useEffect(() => {
-    if (groupFilter !== 'all' && groupFilter !== 'none' && !allGroups.some((g) => g.id === groupFilter)) {
-      setGroupFilter('all');
-    }
-    if (gradeFilter !== 'all' && !gradeOptions.includes(gradeFilter)) {
-      setGradeFilter('all');
-    }
-  }, [allGroups, gradeOptions, groupFilter, gradeFilter]);
-
-  const filteredSnapshots = useMemo(
-    () => filterSnapshots(snapshots, groupFilter, gradeFilter),
-    [snapshots, groupFilter, gradeFilter],
-  );
-
-  const ranked = useMemo(() => rankStudents(filteredSnapshots, rankMetric), [filteredSnapshots, rankMetric]);
-
-  const displayedStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return ranked;
-    return ranked.filter(
-      (s) =>
-        s.displayName.toLowerCase().includes(q)
-        || (s.email?.toLowerCase().includes(q) ?? false),
-    );
-  }, [ranked, searchQuery]);
-
-  const summary = useMemo(() => aggregateSnapshots(filteredSnapshots), [filteredSnapshots]);
-  const gradedInSlice = useMemo(
-    () => filteredSnapshots.filter((s) => s.avgScore !== null).length,
-    [filteredSnapshots],
-  );
-  const gradeBreakdown = useMemo(() => breakdownByGrade(snapshots), [snapshots]);
-  const groupBreakdown = useMemo(() => breakdownByGroup(snapshots), [snapshots]);
-
-  const teacherGroupsData = useMemo(() => {
-    return groups.map((g) => {
-      const memberIds = new Set(g.members.map((m) => m.user_id));
-      const groupSnaps = snapshots.filter((s) => memberIds.has(s.userId));
-      const avgProgress = groupAverageProgress(groupSnaps);
-      return { group: g, snapshots: groupSnaps, avgProgress };
-    });
-  }, [groups, snapshots]);
-
-  const activeTeacherGroup = useMemo(
-    () => teacherGroupsData.find((g) => g.group.id === teacherGroupId),
-    [teacherGroupsData, teacherGroupId],
-  );
-
-  const filterActive = groupFilter !== 'all' || gradeFilter !== 'all';
-
-  const resetFilters = () => {
-    setGroupFilter('all');
-    setGradeFilter('all');
-    setSearchQuery('');
-    setExpandedId(null);
-  };
-
-  const activeMetricLabel = RANK_METRIC_OPTIONS.find((o) => o.id === rankMetric)?.label ?? '';
-
-  if (loading) {
+function HomeworkResult({ entry }: { entry: HomeworkPageProgress }) {
+  if (entry.status === 'graded') {
+    if (entry.score === null) return <span className="text-slate-300">Проверено</span>;
     return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
-      </div>
+      <span className="font-semibold text-slate-100">
+        {scoreFormat.format(entry.score)}<span className="font-normal text-slate-400">/{scoreFormat.format(entry.maxScore)}</span>
+      </span>
     );
   }
-
-  if (isSuperAdmin) {
+  if (entry.status === 'submitted') return <span className="text-amber-300">На проверке</span>;
+  if (isOverdue(entry.dueAt)) {
     return (
-      <div className={`space-y-5 max-w-6xl relative ${refreshing ? 'opacity-80' : ''}`}>
-        {refreshing && <RefreshingBadge />}
-        <Header
-          title="Статистика"
-          description="Срезы по группам и классам. Данные обновляются автоматически каждую минуту."
-        />
-
-        <section className="bg-slate-900/60 border border-white/5 rounded-2xl p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-300">
-              <Filter className="w-4 h-4 text-blue-400" />
-              Срез данных
-            </div>
-            {filterActive && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-                Сбросить фильтры
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FilterSelect
-              label="Группа"
-              value={groupFilter}
-              onChange={(v) => { setGroupFilter(v); setExpandedId(null); }}
-              options={[
-                { value: 'all', label: `Все группы (${snapshots.length})` },
-                { value: 'none', label: `Без группы (${groupCounts.get('none') ?? 0})` },
-                ...allGroups.map((g) => ({
-                  value: g.id,
-                  label: `${g.name} (${groupCounts.get(g.id) ?? 0})`,
-                })),
-              ]}
-            />
-            <FilterSelect
-              label="Класс"
-              value={gradeFilter}
-              onChange={(v) => { setGradeFilter(v); setExpandedId(null); }}
-              options={[
-                { value: 'all', label: `Все классы (${snapshots.length})` },
-                ...gradeOptions.map((label) => ({
-                  value: label,
-                  label: `${label} (${gradeCounts.get(label) ?? 0})`,
-                })),
-              ]}
-            />
-          </div>
-          <p className="text-xs text-slate-500">
-            {filterActive
-              ? `Показано ${filteredSnapshots.length} из ${snapshots.length} · фильтры суммируются`
-              : `${snapshots.length} зачисленных учеников`}
-          </p>
-        </section>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <SummaryCard icon={Users} label="Учеников в срезе" value={String(summary.students)} compact />
-          <SummaryCard icon={TrendingUp} label="Средний прогресс" value={`${summary.avgProgress}%`} compact />
-          <SummaryCard
-            icon={BarChart3}
-            label="Средняя оценка"
-            value={summary.avgScore !== null ? `${formatHomeworkScoreValue(summary.avgScore)}/10` : '—'}
-            hint={summary.avgScore !== null ? `по ${gradedInSlice} ученикам с оценками` : 'ещё нет проверенных работ'}
-            compact
-          />
-          <SummaryCard
-            icon={Award}
-            label="Среднее достижений"
-            value={`${summary.avgAchievements % 1 === 0 ? summary.avgAchievements : summary.avgAchievements.toFixed(1)} из ${achievementTotal}`}
-            compact
-          />
-        </div>
-
-        {(gradeBreakdown.length > 1 || groupBreakdown.length > 1) && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {gradeBreakdown.length > 1 && (
-              <BreakdownTable
-                title="По классам"
-                hint="Клик — фильтр, повторный — снять"
-                activeKey={gradeFilter !== 'all' ? gradeFilter : undefined}
-                onRowClick={(key) => {
-                  setGradeFilter((prev) => (prev === key ? 'all' : key));
-                  setExpandedId(null);
-                }}
-                rows={gradeBreakdown.map((r) => ({
-                  key: r.gradeLabel,
-                  name: r.gradeLabel,
-                  count: r.count,
-                  avgProgress: r.avgProgress,
-                  avgScore: r.avgScore,
-                }))}
-              />
-            )}
-            {groupBreakdown.length > 1 && (
-              <BreakdownTable
-                title="По группам"
-                hint="Клик — фильтр, повторный — снять"
-                activeKey={groupFilter !== 'all' ? groupFilter : undefined}
-                onRowClick={(key) => {
-                  setGroupFilter((prev) => (prev === key ? 'all' : key));
-                  setExpandedId(null);
-                }}
-                rows={groupBreakdown.map((r) => ({
-                  key: r.groupId,
-                  name: r.groupName,
-                  count: r.count,
-                  avgProgress: r.avgProgress,
-                  avgScore: r.avgScore,
-                }))}
-              />
-            )}
-          </div>
-        )}
-
-        <section className="bg-slate-900/60 border border-white/5 rounded-2xl p-4 space-y-3">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h3 className="font-semibold text-white">Рейтинг учеников</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {displayedStudents.length} из {ranked.length}
-                {searchQuery.trim() ? ' по поиску' : ''}
-                {' · '}
-                {activeMetricLabel.toLowerCase()}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:flex-initial sm:min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Поиск по имени…"
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-white text-sm placeholder:text-slate-600 focus:outline-none focus:border-blue-500/60"
-                />
-              </div>
-              <FormSelect
-                value={rankMetric}
-                onChange={(v) => setRankMetric(v as RankMetric)}
-                options={RANK_METRIC_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
-                className="w-full sm:w-auto sm:min-w-[14rem]"
-              />
-            </div>
-          </div>
-
-          {rankMetric === 'avg_score' && gradedInSlice < filteredSnapshots.length && (
-            <p className="text-xs text-slate-500 px-1">
-              Ученики без проверенных работ показаны в конце с «—»
-            </p>
-          )}
-
-          {displayedStudents.length === 0 ? (
-            <EmptyState text={searchQuery.trim() ? 'Никого не найдено по запросу' : 'Нет учеников для выбранного среза'} />
-          ) : (
-            <div className="max-h-[min(60vh,36rem)] overflow-y-auto scrollbar-site -mx-1 px-1 space-y-1.5">
-              {displayedStudents.map((s, i) => (
-                <RankRow
-                  key={s.userId}
-                  rank={i + 1}
-                  snapshot={s}
-                  metric={rankMetric}
-                  expanded={expandedId === s.userId}
-                  onToggle={() => setExpandedId((prev) => (prev === s.userId ? null : s.userId))}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
+      <span className="text-rose-300">
+        Просрочено{entry.status === 'draft' && <small className="block text-xs text-slate-400">черновик</small>}
+      </span>
     );
   }
+  return <span className="text-slate-400">{entry.status === 'draft' ? 'Черновик' : 'Не сдано'}</span>;
+}
 
+function renderScore(value: number | null) {
+  return value == null ? <><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></> : scoreFormat.format(value);
+}
+
+function MetricCell({ student, metric, award, full }: { student: GradebookRow; metric: Metric; award: string; full: boolean }) {
+  const value = metricValue(student, metric, award);
+  let detail = '';
+  if (full && metric === 'handedIn') detail = `Проверено ${student.gradedCount}`;
+  if (full && metric === 'missing') detail = [student.overdue && `Просрочено ${student.overdue}`, student.draftCount && `Черновиков ${student.draftCount}`].filter(Boolean).join(' · ');
+  if (full && metric === 'awardCount' && student.awardCopies) detail = `Выдано ${student.awardCopies}`;
+  if (full && metric === 'selection' && value !== null) detail = `Этап 1 · ${student.stage1 ?? '—'} / Этап 2 · ${student.stage2 ?? '—'}`;
   return (
-    <div className={`space-y-6 max-w-6xl relative ${refreshing ? 'opacity-80' : ''}`}>
-      {refreshing && <RefreshingBadge />}
-      <Header
-        title="Статистика"
-        description="Прогресс и оценки по вашим группам. Данные обновляются автоматически."
-      />
-
-      {groups.length === 0 ? (
-        <EmptyState text="Вас ещё не назначили преподавателем ни в одну группу" />
-      ) : (
-        <>
-          {groups.length > 1 ? (
-            <FilterSelect
-              label="Группа"
-              value={teacherGroupId ?? groups[0].id}
-              onChange={(v) => {
-                setTeacherGroupId(v);
-                setExpandedId(null);
-              }}
-              options={groups.map((g) => {
-                const count = snapshots.filter((s) =>
-                  g.members.some((m) => m.user_id === s.userId),
-                ).length;
-                return { value: g.id, label: `${g.name} (${count})` };
-              })}
-            />
-          ) : null}
-
-          {activeTeacherGroup && (
-            <section className="bg-slate-900/60 border border-white/5 rounded-2xl p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold text-white">{activeTeacherGroup.group.name}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {activeTeacherGroup.snapshots.length} учеников · средний прогресс {activeTeacherGroup.avgProgress}%
-                  </p>
-                </div>
-              </div>
-
-              {activeTeacherGroup.snapshots.length === 0 ? (
-                <p className="text-sm text-slate-500">В группе пока нет учеников</p>
-              ) : (
-                <div className="max-h-[min(60vh,36rem)] overflow-y-auto scrollbar-site -mx-1 px-1 space-y-1.5">
-                  {rankStudents(activeTeacherGroup.snapshots, 'progress_percent').map((s) => (
-                    <TeacherStudentRow
-                      key={s.userId}
-                      snapshot={s}
-                      expanded={expandedId === s.userId}
-                      onToggle={() => setExpandedId((prev) => (prev === s.userId ? null : s.userId))}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-        </>
-      )}
-    </div>
+    <td className={metric === 'average' ? 'font-semibold text-blue-200' : undefined}>
+      {renderScore(value)}{metric === 'progress' && '%'}
+      {detail && <span className="gradebook-subhead">{detail}</span>}
+    </td>
   );
 }
 
-function Header({ title, description }: { title: string; description: string }) {
-  return (
-    <div>
-      <h2 className="text-xl font-bold text-white mb-1">{title}</h2>
-      <p className="text-slate-400 text-sm">{description}</p>
-    </div>
-  );
+function Awards({ student }: { student: GradebookRow }) {
+  if (!student.awards.length) return <span className="text-slate-400">Пока нет</span>;
+  return <ul className="space-y-1 text-left">{student.awards.map((award) => (
+    <li key={award.code}>
+      {award.title}{award.copies > 1 && <span className="text-violet-300"> ×{award.copies}</span>}
+      {award.levels.length > 0 && <span className="gradebook-subhead">{award.levels.join(', ')}</span>}
+    </li>
+  ))}</ul>;
 }
 
-function RefreshingBadge() {
-  return (
-    <div className="absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/90 border border-white/10 text-xs text-slate-400">
-      <Loader2 className="w-3 h-3 animate-spin" />
-      Обновление…
-    </div>
-  );
-}
-
-function SummaryCard({
-  icon: Icon, label, value, hint, compact,
-}: {
-  icon: typeof Users;
-  label: string;
-  value: string;
-  hint?: string;
-  compact?: boolean;
+function GradebookSelect({ label, value, onChange, children }: {
+  label: string; value: string; onChange: (value: string) => void; children: ReactNode;
 }) {
   return (
-    <div className={`bg-slate-900/60 border border-white/5 rounded-xl ${compact ? 'p-3.5' : 'p-4 sm:p-5'}`}>
-      <Icon className={`text-blue-400 mb-2 ${compact ? 'w-4 h-4' : 'w-5 h-5 mb-3'}`} />
-      <div className={`font-bold text-white ${compact ? 'text-xl' : 'text-2xl'}`}>{value}</div>
-      <div className="text-xs text-slate-500 mt-0.5">{label}</div>
-      {hint && <div className="text-[10px] text-slate-600 mt-1">{hint}</div>}
-    </div>
-  );
-}
-
-function FilterSelect({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  return (
-    <label className="block">
-      <span className="text-xs text-slate-500 mb-1.5 block">{label}</span>
-      <FormSelect value={value} onChange={onChange} options={options} />
+    <label className="gradebook-select min-w-0">
+      <span className="mb-1 block text-xs text-slate-400">{label}</span>
+      <span className="relative block">
+        <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className={`${fieldClass} appearance-none truncate pl-3 pr-9`}>
+          {children}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      </span>
     </label>
   );
 }
 
-function BreakdownTable({
-  title,
-  hint,
-  rows,
-  activeKey,
-  onRowClick,
-}: {
-  title: string;
-  hint?: string;
-  rows: { key: string; name: string; count: number; avgProgress: number; avgScore: number | null }[];
-  activeKey?: string;
-  onRowClick?: (key: string) => void;
-}) {
+function Overview({ groups, onOpen }: { groups: GradebookData['groups']; onOpen: (id: string) => void }) {
+  const summary = useMemo(() => groups.map((group) => ({ group, ...summarizeGroup(group) })), [groups]);
   return (
-    <div className="bg-slate-900/60 border border-white/5 rounded-xl p-4 overflow-hidden">
-      <div className="flex items-baseline justify-between gap-2 mb-2">
-        <h3 className="font-semibold text-white text-sm">{title}</h3>
-        {hint && onRowClick && <span className="text-[10px] text-slate-600">{hint}</span>}
-      </div>
-      <div className="max-h-52 overflow-y-auto overflow-x-auto scrollbar-site -mx-1 px-1">
-        <table className="w-full text-sm min-w-[16rem]">
-        <thead>
-          <tr className="text-left text-[11px] sm:text-xs text-slate-500 uppercase sm:tracking-wider">
-            <th className="pb-1.5 pr-2 sm:pr-3 font-medium">Название</th>
-            <th className="pb-1.5 pr-2 sm:pr-3 font-medium">Учеников</th>
-            <th className="pb-1.5 pr-2 sm:pr-3 font-medium">Прогресс</th>
-            <th className="pb-1.5 font-medium">Ср. оценка</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-white/5">
-          {rows.map((r) => {
-            const active = activeKey === r.key;
-            if (onRowClick) {
-              return (
-                <tr
-                  key={r.key}
-                  onClick={() => onRowClick(r.key)}
-                  className={`cursor-pointer transition-colors ${
-                    active ? 'bg-blue-500/10' : 'hover:bg-white/5'
-                  }`}
-                >
-                  <td className="py-2 pr-2 sm:pr-3 text-white">{r.name}</td>
-                  <td className="py-2 pr-2 sm:pr-3 text-slate-400 tabular-nums">{r.count}</td>
-                  <td className="py-2 pr-2 sm:pr-3 text-slate-400 tabular-nums">{r.avgProgress}%</td>
-                  <td className="py-2 text-slate-400 tabular-nums">{r.avgScore !== null ? `${formatHomeworkScoreValue(r.avgScore)}/10` : '—'}</td>
-                </tr>
-              );
-            }
-            return (
-              <tr key={r.key}>
-                <td className="py-2 pr-2 sm:pr-3 text-white">{r.name}</td>
-                <td className="py-2 pr-2 sm:pr-3 text-slate-400 tabular-nums">{r.count}</td>
-                <td className="py-2 pr-2 sm:pr-3 text-slate-400 tabular-nums">{r.avgProgress}%</td>
-                <td className="py-2 text-slate-400 tabular-nums">{r.avgScore !== null ? `${formatHomeworkScoreValue(r.avgScore)}/10` : '—'}</td>
-              </tr>
-            );
+    <table className="gradebook-table gradebook-overview">
+      <caption className="sr-only">Сводка по группам</caption>
+      <thead><tr>
+        <th scope="col">Группа</th><th scope="col">Учеников</th><th scope="col">Сдано</th><th scope="col">Не сдано</th>
+        <th scope="col">На проверке</th><th scope="col">Ср. балл<span className="gradebook-subhead">из 10</span></th><th scope="col">Выдано наград</th>
+      </tr></thead>
+      <tbody>{summary.map(({ group, handedIn, missing, awaitingReview, average, awardCopies }) => (
+        <tr key={group.id}>
+          <th scope="row"><button type="button" className="gradebook-group-link" onClick={() => onOpen(group.id)}>{group.name}</button></th>
+          <td>{group.rows.length}</td><td>{handedIn}</td><td>{missing}</td><td>{awaitingReview}</td>
+          <td className="font-semibold text-blue-200">{renderScore(average)}</td><td>{awardCopies}</td>
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
+function StudentTable({ title, entries, pages, ranking, award, sortKey, descending, onSort }: {
+  title: string; entries: JournalEntry[]; pages: GradebookPage[]; ranking: Metric | null; award: string;
+  sortKey: SortKey; descending: boolean; onSort: (key: SortKey) => void;
+}) {
+  const isAwardRanking = ranking === 'singleAward' || (ranking !== null && awardRankingMetrics.includes(ranking));
+  const related = isAwardRanking ? awardRankingMetrics : ranking && selectionMetrics.includes(ranking) ? selectionMetrics : workRankingMetrics;
+  const metrics = ranking ? [ranking, ...related.filter((key) => key !== ranking)] : journalMetrics;
+  const extra = ranking ? [] : secondaryMetrics;
+  const showAwards = !ranking || isAwardRanking;
+  const width = (key: Metric) => {
+    if (key === 'missing' || key === 'handedIn') return 'var(--count-width)';
+    if (key === 'average') return 'var(--average-width)';
+    return 'var(--review-width)';
+  };
+  const widths = [...metrics, ...extra].map(width);
+  const minWidth = `calc(var(--name-width) + ${widths.join(' + ')} + ${pages.length} * var(--work-width) + ${showAwards ? 'var(--award-width)' : '0px'} + ${ranking ? '0px' : '7rem'})`;
+  const header = (key: SortKey) => {
+    const label = key === 'name' ? 'Ученик' : metricLabels[key];
+    const unit = key === 'average' && <span className="gradebook-subhead">из 10</span>;
+    if (ranking) return <th scope="col" key={key} aria-sort={key === ranking ? 'descending' : undefined}>{label}{unit}</th>;
+    return <th key={key} scope="col" className="gradebook-sort-head" aria-sort={sortKey === key ? (descending ? 'descending' : 'ascending') : undefined}>
+      <button type="button" onClick={() => onSort(key)} title={`Сортировать по столбцу «${label}»`}>{label}{unit}</button>
+    </th>;
+  };
+  return (
+    <table className="gradebook-table" style={{ minWidth }}>
+      <caption className="sr-only">{title}</caption>
+      <colgroup>
+        <col className="gradebook-name-col" />
+        {metrics.map((key) => <col key={key} style={{ width: width(key) }} />)}
+        {pages.map((page) => <col key={page.id} />)}
+        {extra.map((key) => <col key={key} style={{ width: width(key) }} />)}
+        {showAwards && <col style={{ width: 'var(--award-width)' }} />}
+        {!ranking && <col style={{ width: '7rem' }} />}
+      </colgroup>
+      <thead><tr>
+        {header('name')}{metrics.map(header)}
+        {pages.map((page) => <th scope="col" className="gradebook-work" key={page.id}>
+          {page.title || 'Без названия'}
+          {page.due_at && <span className="gradebook-subhead">до <time dateTime={page.due_at} title={formatDueDate(page.due_at, 'school')}>{deadlineFormat.format(new Date(page.due_at))}</time></span>}
+        </th>)}
+        {extra.map(header)}
+        {showAwards && <th scope="col" className="gradebook-work">Полученные награды</th>}
+        {!ranking && <th scope="col">Последний визит</th>}
+      </tr></thead>
+      <tbody>{entries.map(({ student, place }) => (
+        <tr key={student.id}>
+          <th scope="row"><span className="block font-medium text-slate-100">
+            {place !== null && <span className="mr-1.5 font-semibold text-blue-300" aria-label={`Место ${place}`}>{place}.</span>}{student.name}
+          </span><span className="gradebook-subhead">{[student.groupName, student.grade !== 'Класс не указан' && student.grade].filter(Boolean).join(' · ')}</span></th>
+          {metrics.map((key) => <MetricCell key={key} student={student} metric={key} award={award} full={!ranking} />)}
+          {pages.map((page) => {
+            const entry = student.workByPage.get(page.id);
+            return <td key={page.id} className="gradebook-work">{entry ? <HomeworkResult entry={entry} /> : <span className="text-slate-400">Не задано</span>}</td>;
           })}
-        </tbody>
-      </table>
+          {extra.map((key) => <MetricCell key={key} student={student} metric={key} award={award} full />)}
+          {showAwards && <td className="gradebook-work"><Awards student={student} /></td>}
+          {!ranking && <td className="text-slate-400">{formatLastSeen(student.lastSeen)}</td>}
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
+export default function StatisticsTab({ userId, isSuperAdmin }: { userId: string; isSuperAdmin: boolean }) {
+  const [data, setData] = useState<GradebookData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [params, setParams] = useSearchParams();
+
+  useEffect(() => {
+    const previous = document.title;
+    document.title = 'Журнал успеваемости · Квантовый кружок';
+    return () => { document.title = previous; };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false;
+    async function refresh() {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await loadHomeworkGradebook(userId, isSuperAdmin, controller.signal);
+        if (!controller.signal.aborted) {
+          setData(next);
+          setFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        pending = false;
+      }
+    }
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
+    void refresh();
+    const timer = window.setInterval(refreshVisible, REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, [userId, isSuperAdmin, attempt]);
+
+  const grades = useMemo(() => sortGradeLabels([...new Set(data?.groups.flatMap((group) => group.rows.map((row) => row.grade)))]), [data]);
+  const group = data?.groups.find((item) => item.id === params.get('group'));
+  const grade = grades.find((item) => item === params.get('grade')) ?? '';
+  const rank = rankings.find((option) => option.key === params.get('rank'));
+  const awardRanking = rank?.key === 'awardCount' || rank?.key === 'awardCopies';
+  const award = awardRanking ? data?.catalog.find((item) => item.code === params.get('award')) : undefined;
+  const ranking: Metric | null = award ? 'singleAward' : rank?.key ?? null;
+  const overview = !group && !grade && !ranking;
+  const sortParam = params.get('sort') ?? 'name';
+  const rawSortKey = sortParam.replace(/^-/, '');
+  const sortKey: SortKey = [...journalMetrics, ...secondaryMetrics].some((key) => key === rawSortKey) ? rawSortKey as Metric : 'name';
+  const descending = sortParam === `-${sortKey}`;
+  const journal = useMemo(() => data && !overview
+    ? studentJournal(data.groups, group?.id ?? '', grade, sortKey, descending, ranking, award?.code ?? '')
+    : { entries: [], pages: [] }, [data, overview, group, grade, sortKey, descending, ranking, award]);
+  const entries = useMemo(() => journal.entries.filter(({ student }) => textMatches(query, [student.name, student.email])), [journal, query]);
+  const scope = [group?.name, grade].filter(Boolean).join(' · ');
+  const title = award ? `Рейтинг по награде «${award.title}»`
+    : rank ? `Рейтинг ${rank.label.toLowerCase()}` : scope || 'Сводка по группам';
+  const hasGroups = Boolean(data?.groups.length);
+  const count = overview ? data?.groups.length ?? 0 : entries.length;
+
+  function changeParam(key: 'group' | 'grade' | 'rank' | 'award' | 'sort', value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== 'sort') setQuery('');
+    if (key === 'rank' && value !== 'awardCount' && value !== 'awardCopies') next.delete('award');
+    setParams(next);
+  }
+  function sortBy(key: SortKey) {
+    const desc = key === sortKey ? !descending : key !== 'name';
+    changeParam('sort', desc ? `-${key}` : key === 'name' ? '' : key);
+  }
+  function reset() {
+    setQuery('');
+    const next = new URLSearchParams(params);
+    for (const key of ['group', 'grade', 'rank', 'award', 'sort']) next.delete(key);
+    setParams(next);
+  }
+
+  return (
+    <div className="min-w-0 space-y-4">
+      <div>
+        <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Журнал успеваемости</h2>
+        <p className="mt-1 text-sm text-slate-400">{overview
+          ? 'Выберите группу или класс, чтобы увидеть работы учеников. Для сравнения учеников выберите категорию рейтинга.'
+          : rank ? 'Ученики с одинаковым результатом занимают одно место.'
+          : 'Сдача засчитывается по отметке ученика или оценке преподавателя.'}</p>
       </div>
-    </div>
-  );
-}
-
-function RankRow({
-  rank, snapshot, metric, expanded, onToggle,
-}: {
-  rank: number;
-  snapshot: StudentProgressSnapshot;
-  metric: RankMetric;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="bg-slate-950/40 border border-white/5 rounded-xl overflow-hidden">
-      <button type="button" onClick={onToggle} className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-white/5 transition-colors">
-        <span className="w-6 text-center text-xs font-bold text-slate-500 flex-shrink-0 tabular-nums">
-          {rank}
-        </span>
-        <UserAvatar
-          displayName={snapshot.displayName}
-          avatarUrl={snapshot.avatarUrl}
-          size="chip"
-          userId={snapshot.userId}
-          showAchievementBadges
-        />
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium text-white line-clamp-2 break-words">{snapshot.displayName}</div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-            <span className="min-w-0 text-[11px] text-slate-500 break-words">
-              {snapshot.groupName ?? 'Без группы'} · {snapshot.gradeLabel} · {snapshot.gradedCount}/{snapshot.totalPublished} ДЗ
-              {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
+      {failed && <div role="alert" className="flex flex-wrap items-center gap-x-3 rounded-xl border border-amber-400/30 bg-slate-900 px-4 py-2 text-sm text-amber-200">
+        {data ? 'Не удалось обновить журнал. Показаны последние загруженные данные.' : 'Не удалось загрузить журнал.'}
+        <button type="button" className={actionClass} onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Повторить</button>
+      </div>}
+      {!data && !failed && <p role="status" className="flex items-center gap-2 py-6 text-sm text-slate-400">
+        <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" /> Загружаем журнал…
+      </p>}
+      {data && hasGroups && <>
+        <div className="gradebook-filters">
+          <GradebookSelect label="Группа" value={group?.id ?? ''} onChange={(v) => changeParam('group', v)}>
+            <option value="">Все группы</option>{data.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </GradebookSelect>
+          {grades.length > 0 && <GradebookSelect label="Класс" value={grade} onChange={(v) => changeParam('grade', v)}>
+            <option value="">Все классы</option>{grades.map((g) => <option key={g} value={g}>{g}</option>)}
+          </GradebookSelect>}
+          <GradebookSelect label="Рейтинг учеников" value={rank?.key ?? ''} onChange={(v) => changeParam('rank', v)}>
+            <option value="">Без рейтинга</option>{rankings.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+          </GradebookSelect>
+          {awardRanking && <GradebookSelect label="Награда" value={award?.code ?? ''} onChange={(v) => changeParam('award', v)}>
+            <option value="">Все награды</option>{data.catalog.map((item) => <option key={item.code} value={item.code}>{item.title}</option>)}
+          </GradebookSelect>}
+          {!overview && <>
+            <label className="gradebook-search relative min-w-0">
+              <span className="sr-only">Поиск ученика по имени или почте</span>
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input type="search" name="student-search" value={query} onChange={(e) => setQuery(e.target.value)}
+                placeholder="Найти ученика…" className={`${fieldClass} pl-9 pr-3 placeholder:text-slate-400`} />
+            </label>
+            <button type="button" className={actionClass} onClick={reset}>Сбросить фильтры</button>
+          </>}
+        </div>
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900">
+          <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-3 sm:px-4">
+            <h3 id="gradebook-title" className="min-w-0 break-words text-base font-semibold text-white">{title}{rank && scope && ` · ${scope}`}</h3>
+            <span className="text-sm text-slate-400 tabular-nums">{count} {pluralRu(count, overview ? ['группа','группы','групп'] : ['ученик','ученика','учеников'])}
+              {!overview && !rank && ` · ${journal.pages.length} ${pluralRu(journal.pages.length, ['задание','задания','заданий'])}`}
             </span>
-          </div>
-        </div>
-        <div className="text-sm font-semibold text-blue-300 flex-shrink-0 tabular-nums">
-          {formatRankMetricValue(snapshot, metric)}
-        </div>
-        <ChevronDown
-          className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
-        />
-      </button>
-      {!expanded && <AchievementBadgeStrip className="px-3 pb-2" achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />}
-      {expanded && <StudentDetail snapshot={snapshot} variant="admin" />}
-    </div>
-  );
-}
-
-function TeacherStudentRow({
-  snapshot, expanded, onToggle,
-}: {
-  snapshot: StudentProgressSnapshot;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="border border-white/5 bg-slate-950/40 rounded-xl overflow-hidden">
-      <button type="button" onClick={onToggle} className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-white/5 transition-colors">
-        <UserAvatar
-          displayName={snapshot.displayName}
-          avatarUrl={snapshot.avatarUrl}
-          size="chip"
-          userId={snapshot.userId}
-          showAchievementBadges
-        />
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium text-white line-clamp-2 break-words">{snapshot.displayName}</div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-            <span className="text-[11px] text-slate-500">
-              {snapshot.gradedCount}/{snapshot.totalPublished} · {snapshot.progressPercent}%
-              {' · '}визит {formatLastSeen(snapshot.lastSeenAt)}
-            </span>
-          </div>
-        </div>
-        <div className="text-right flex-shrink-0">
-          <div className="text-sm font-semibold text-white">
-            {snapshot.avgScore !== null ? `${formatHomeworkScoreValue(snapshot.avgScore)}/10` : '—'}
-          </div>
-          <div className="text-[10px] text-slate-600">средняя</div>
-        </div>
-      </button>
-      {!expanded && <AchievementBadgeStrip className="px-3 pb-2" achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes} size="sm" showLocked={false} wrap />}
-      {expanded && <StudentDetail snapshot={snapshot} variant="teacher" />}
-    </div>
-  );
-}
-
-function StudentDetail({
-  snapshot,
-  variant,
-}: {
-  snapshot: StudentProgressSnapshot;
-  variant: 'admin' | 'teacher';
-}) {
-  return (
-    <div className="px-3 pb-3 pt-0 border-t border-white/5 space-y-2">
-      <div className="flex flex-wrap items-center gap-2 pt-2 text-sm">
-        <InlineStat label="Средняя" value={snapshot.avgScore !== null ? `${formatHomeworkScoreValue(snapshot.avgScore)}/10` : '—'} />
-        {variant === 'admin' ? (
-          <InlineStat label="Просрочено" value={String(snapshot.overdueMissing)} />
-        ) : (
-          <InlineStat label="ДЗ" value={`${snapshot.gradedCount}/${snapshot.totalPublished}`} />
-        )}
-        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 w-full min-w-0">
-          <AchievementBadgeStrip
-            achievements={snapshot.achievements} userId={snapshot.userId} earnedCodes={snapshot.earnedAchievementCodes}
-            size="md"
-            showCounter
-            wrap
-          />
-        </div>
-      </div>
-      {snapshot.homeworkPages.length > 0 && (
-        <div className="space-y-1">
-          {snapshot.homeworkPages.map((p) => (
-            <div key={p.pageId} className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-white/5">
-              <span className="text-xs text-white truncate">{p.title}</span>
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                {p.score !== null && (
-                  <span className="text-[11px] text-slate-400">
-                    {formatHomeworkScoreShort(p.score, p.maxScore)}
-                  </span>
-                )}
-                <span className={`text-[10px] px-1.5 py-0.5 rounded border ${HOMEWORK_STATUS_COLORS[p.status]}`}>
-                  {HOMEWORK_STATUS_LABELS[p.status]}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function InlineStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="px-2.5 py-1.5 rounded-lg bg-white/5 flex items-baseline gap-1.5">
-      <span className="text-[10px] text-slate-500">{label}</span>
-      <span className="text-white font-medium text-sm tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-function EmptyState({ text }: { text: string }) {
-  return (
-    <div className="text-center py-12 text-slate-500 bg-slate-900/40 rounded-2xl border border-white/5">
-      {text}
+          </header>
+          {overview || entries.length > 0 ? <div key={overview ? 'overview' : ranking ?? 'journal'} className="gradebook-scroll scrollbar-site" role="region" aria-labelledby="gradebook-title" tabIndex={0}>
+            {overview ? <Overview groups={data.groups} onOpen={(id) => changeParam('group', id)} />
+              : <StudentTable title={title} entries={entries} pages={journal.pages} ranking={ranking} award={award?.code ?? ''}
+                sortKey={sortKey} descending={descending} onSort={sortBy} />}
+          </div> : <p role="status" className="border-t border-slate-700/70 px-4 py-6 text-sm text-slate-300">
+            {query.trim() ? 'Учеников по этому запросу не найдено.' : rank ? 'Пока нет результатов для этого рейтинга.' : 'В этой выборке пока нет зачисленных учеников.'}
+          </p>}
+        </section>
+      </>}
+      {data && !hasGroups && <p role="status" className="text-sm text-slate-300">
+        {isSuperAdmin ? 'В журнале пока нет зачисленных учеников.' : 'Вам пока не назначены учебные группы.'}
+      </p>}
     </div>
   );
 }
