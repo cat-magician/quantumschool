@@ -6,7 +6,7 @@ import AchievementImage from './AchievementImage';
 
 import AchievementDetailDialog from './AchievementDetailDialog';
 
-/** На главной — последние награды, в профиле — полная личная коллекция. */
+/** Личная коллекция в кабинете и профиле. */
 export default function UserAchievementsPanel({
   userId,
   compact = false,
@@ -33,7 +33,6 @@ export function UserAchievementsContent({
   compact?: boolean;
 }) {
   const [selected, setSelected] = useState<UserAchievement | null>(null);
-  const visible = compact ? items.slice(0, 3) : items;
 
   const track = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
@@ -49,7 +48,7 @@ export function UserAchievementsContent({
     list.addEventListener('scroll', measure, { passive: true });
     measure();
     return () => { observer.disconnect(); list.removeEventListener('scroll', measure); };
-  }, [visible.length]);
+  }, [items.length]);
   const slide = (direction: number) => {
     const list = track.current;
     const card = list?.firstElementChild;
@@ -66,7 +65,7 @@ export function UserAchievementsContent({
           Мои достижения
           {items.length > 0 && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-xs tabular-nums text-violet-200">{items.length}</span>}
         </h2>
-        {visible.length > 1 && (edges.previous || edges.next) && (
+        {items.length > 1 && (edges.previous || edges.next) && (
           <div className="ml-auto flex gap-1">
             <button type="button" aria-label="Предыдущая награда" disabled={!edges.previous} onClick={() => slide(-1)} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-violet-200 hover:bg-white/5 disabled:opacity-30"><ChevronLeft size={18} /></button>
             <button type="button" aria-label="Следующая награда" disabled={!edges.next} onClick={() => slide(1)} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-violet-200 hover:bg-white/5 disabled:opacity-30"><ChevronRight size={18} /></button>
@@ -90,9 +89,9 @@ export function UserAchievementsContent({
           <p className="text-sm text-slate-300">Пока нет достижений</p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">Здесь появятся ваши персональные награды.</p>
         </div>
-      ) : visible.length > 0 ? (
+      ) : items.length > 0 ? (
         <ul ref={track} aria-label="Коллекция достижений" className="grid auto-cols-[min(13rem,85%)] grid-flow-col gap-3 overflow-x-auto overscroll-x-contain snap-x snap-mandatory py-1">
-          {visible.map((item) => (
+          {items.map((item) => (
             <li key={item.id} className="min-w-0 snap-start">
               <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item)}
                 className="flex h-52 w-full flex-col items-center justify-center gap-2 rounded-2xl border border-white/10 bg-slate-950/40 p-3 text-center hover:border-violet-400/40 hover:bg-violet-500/5 focus-visible:outline-violet-300 focus-visible:-outline-offset-2">

@@ -116,6 +116,15 @@ export function achievementStacks(definition: AchievementDefinition, total = 1) 
   return stacks.reverse();
 }
 
+/** Каждая оставшаяся после объединений копия занимает отдельное место в коллекции. */
+export function* achievementCopies(definition: AchievementDefinition, total = 1) {
+  for (const { quantity, ...level } of achievementStacks(definition, total)) {
+    for (let index = 0; index < quantity; index++) {
+      yield { ...level, copyIndex: index };
+    }
+  }
+}
+
 /** Что показать в окне «Вы получили новое достижение!». */
 export type AchievementUnlock = {
   level?: number;

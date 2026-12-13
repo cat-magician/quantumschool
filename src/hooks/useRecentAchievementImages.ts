@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { supabase } from '../lib/supabase';
 import type { AchievementDefinition } from '../lib/types';
-import { achievementStacks } from '../lib/achievementUtils';
+import { achievementCopies } from '../lib/achievementUtils';
 import { ACHIEVEMENT_CHECK_EVENT, loadAchievementCatalog } from '../lib/achievementApi';
 import { publicAsset } from '../lib/appPaths';
 
@@ -80,8 +80,10 @@ async function loadBatch(users: PendingUser[], byCode: Map<string, AchievementDe
         const urls = urlsByUser.get(row.user_id);
         const definition = byCode.get(row.code);
         if (urls && urls.length < 3 && definition) {
-          const highest = achievementStacks(definition, row.copies)[0];
-          urls.push(highest.imageSrc ?? publicAsset('/logo_qc.svg'));
+          for (const copy of achievementCopies(definition, row.copies)) {
+            urls.push(copy.imageSrc ?? publicAsset('/logo_qc.svg'));
+            if (urls.length === 3) break;
+          }
         }
       }
       if (rows.length < PAGE_SIZE || [...urlsByUser.values()].every((urls) => urls.length === 3)) break;

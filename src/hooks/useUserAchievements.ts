@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ACHIEVEMENT_CHECK_EVENT, loadAchievementCatalog } from '../lib/achievementApi';
-import { achievementStacks } from '../lib/achievementUtils';
+import { achievementCopies } from '../lib/achievementUtils';
 import { supabase } from '../lib/supabase';
 
 export type UserAchievement = {
@@ -11,7 +11,6 @@ export type UserAchievement = {
   imageSrc: string | null;
   earnedAt: string;
   level?: number;
-  quantity?: number;
 };
 
 type State = {
@@ -71,10 +70,10 @@ export function useUserAchievements(userId: string | undefined) {
         for (const row of rows ?? []) {
           const definition = byCode.get(row.code);
           if (!definition) continue;
-          for (const stack of achievementStacks(definition, row.copies)) {
+          for (const { copyIndex, level, ...copy } of achievementCopies(definition, row.copies)) {
             items.push({
-              ...stack, id: `${row.id}-${stack.level}`, code: definition.code,
-              level: definition.repeatable ? stack.level : undefined,
+              ...copy, id: `${row.id}-${level}-${copyIndex}`, code: definition.code,
+              level: definition.repeatable ? level : undefined,
               earnedAt: row.earned_at,
             });
           }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Achievement, AchievementDefinition } from '../../lib/types';
 import {
   achievementImageSrc,
-  achievementStacks,
+  achievementCopies,
   earnedAchievementDates,
   formatAchievementsProgress,
 } from '../../lib/achievementUtils';
@@ -60,16 +60,16 @@ export default function AchievementBadgeStrip({
         const isEarned = earned.has(base.code);
         const row = isEarned && base.repeatable
           ? achievements.find((a) => a.user_id === userId && a.code === base.code) : undefined;
-        const stacks = row ? achievementStacks(base, row.copies) : [undefined];
-        return stacks.map((stack) => {
+        const copies = row ? Array.from(achievementCopies(base, row.copies)) : [undefined];
+        return copies.map((copy) => {
           const item: AchievementDetail = {
             code: base.code, earned: isEarned, earnedAt: dates?.get(base.code),
-            title: stack?.title ?? base.title,
-            description: stack ? stack.description : isEarned ? base.description : base.hint || base.description,
-            imageSrc: stack ? stack.imageSrc : achievementImageSrc(base.image_url),
-            level: stack?.level, quantity: stack?.quantity,
+            title: copy?.title ?? base.title,
+            description: copy ? copy.description : isEarned ? base.description : base.hint || base.description,
+            imageSrc: copy ? copy.imageSrc : achievementImageSrc(base.image_url),
+            level: copy?.level,
           };
-          return <AchievementBadgeWithHint key={`${base.code}-${stack?.level ?? 1}`}
+          return <AchievementBadgeWithHint key={`${base.code}-${copy?.level ?? 1}-${copy?.copyIndex ?? 0}`}
             item={item} sizeClass={BADGE_SIZE_CLASS[size]} showHints={showHints} onOpen={() => setSelected(item)} />;
         });
       })}

@@ -11,7 +11,7 @@ const output = path.join(os.tmpdir(), `achievement-tests-${process.pid}-${Date.n
 
 await build({
   stdin: {
-    contents: `export * from './src/lib/achievementApi'; export { isLegacyAchievementCode } from './src/lib/achievementUtils';`,
+    contents: `export * from './src/lib/achievementApi'; export { achievementCopies, isLegacyAchievementCode } from './src/lib/achievementUtils';`,
     resolveDir: root,
     loader: 'ts',
   },
@@ -62,6 +62,25 @@ const definition = (code) => ({ code, title: code, description: '', hint: '', im
 
 try {
   const api = await import(pathToFileURL(output).href);
+  const task = {
+    ...definition('task'), repeatable: true,
+    levels: [
+      { title: 'У доски', description: 'Второй уровень', image_url: '/board.png', threshold: 3 },
+      { title: 'Квантовый дзен', image_url: '/zen.png', threshold: 3 },
+    ],
+  };
+  for (const [total, expected] of [
+    [0, []], [1, [1]], [2, [1, 1]], [3, [2]], [5, [2, 1, 1]],
+    [6, [2, 2]], [8, [2, 2, 1, 1]], [9, [3]], [18, [3, 3]],
+  ]) {
+    const copies = Array.from(api.achievementCopies(task, total));
+    assert.deepEqual(copies.map(copy => copy.level), expected);
+    assert.equal(new Set(copies.map(copy => `${copy.level}-${copy.copyIndex}`)).size, copies.length);
+  }
+  const custom = { ...task, levels: [{ ...task.levels[0], threshold: 4 }] };
+  assert.deepEqual(Array.from(api.achievementCopies(custom, 6), copy => copy.title), ['У доски', 'task', 'task']);
+  assert.equal(Array.from(api.achievementCopies(definition('legacy'))).length, 1);
+
   result = { data: [definition('club_hero'), definition('homework_first_submit'), definition('homework_first_graded'), definition('homework_excellent')], error: null };
   const together = await Promise.all([api.loadAchievementCatalog(), api.loadAchievementCatalog(), api.loadAchievementCatalog({ forceRefresh: true })]);
   assert.equal(calls, 1, 'Several avatars/panels share one request');
