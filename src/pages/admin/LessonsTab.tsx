@@ -36,6 +36,7 @@ import {
   FormDate, FormDatetime, FormDuration, FormLabel, FormSelect, FormSwitch, FormText, FormTextarea,
 } from '../../components/FormControls';
 import LessonPageView from '../../components/LessonPageView';
+import HomeworkPagesTab from './HomeworkPagesTab';
 import AdminPageViewBar from '../../components/AdminPageViewBar';
 import { SchedulePastDivider } from '../../components/ScheduleCard';
 
@@ -154,6 +155,7 @@ export default function LessonsTab({
   const [editor, setEditor] = useState<EditorState | null>(null);
   // Открытую страницу сотрудник сначала видит как ученик; редактор — по кнопке.
   const [pageView, setPageView] = useState(false);
+  const [linkedHomeworkId, setLinkedHomeworkId] = useState<string | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -530,6 +532,20 @@ export default function LessonsTab({
     });
   };
 
+  // Оставляем редактор занятия смонтированным, чтобы при возврате не потерять черновик.
+  if (linkedHomeworkId) {
+    return (
+      <HomeworkPagesTab
+        openPageId={linkedHomeworkId}
+        backLabel={lessonType === 'lecture' ? 'К лекции' : 'К семинару'}
+        onBack={() => {
+          setLinkedHomeworkId(null);
+          scrollToTop();
+        }}
+      />
+    );
+  }
+
   if (editor) {
     const previewBlocks: LessonPageBlock[] = editor.blocks.map((b, i) => ({
       id: b.id,
@@ -587,6 +603,10 @@ export default function LessonsTab({
               }
               : null}
             blocks={previewBlocks}
+            onOpenHomework={(pageId) => {
+              setLinkedHomeworkId(pageId);
+              scrollToTop();
+            }}
           />
         </div>
       );

@@ -37,7 +37,7 @@ export default function LessonPageBlocks({
   emptyState = DEFAULT_EMPTY,
 }: {
   blocks: LessonPageBlock[];
-  onOpenHomework?: (pageId: string) => void;
+  onOpenHomework: (pageId: string) => void;
   emptyState?: LessonBlocksEmptyState;
 }) {
   const sorted = [...blocks]
@@ -96,7 +96,7 @@ export default function LessonPageBlocks({
           return (
             <section key={block.id} className="space-y-3">
               <BlockHeading type="homework_link" />
-              {pageId && onOpenHomework ? (
+              {pageId ? (
                 <button
                   type="button"
                   onClick={() => onOpenHomework(pageId)}
@@ -105,7 +105,7 @@ export default function LessonPageBlocks({
                   <ExternalLink className="w-4 h-4 shrink-0" />
                   {label}
                 </button>
-              ) : legacyUrl ? (
+              ) : (
                 <a
                   href={legacyUrl}
                   target="_blank"
@@ -115,12 +115,6 @@ export default function LessonPageBlocks({
                   <ExternalLink className="w-4 h-4 shrink-0" />
                   {label}
                 </a>
-              ) : (
-                // Предпросмотр в редакторе: перейти некуда, но кнопку видно.
-                <span className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-violet-600/20 border border-violet-500/30 text-violet-200 text-sm font-medium">
-                  <ExternalLink className="w-4 h-4 shrink-0" />
-                  {label}
-                </span>
               )}
             </section>
           );

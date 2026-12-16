@@ -48,7 +48,7 @@ export default function LessonPageView({
   lessonDate: string;
   event: LessonEventInfo | null;
   blocks: LessonPageBlock[];
-  onOpenHomework?: (pageId: string) => void;
+  onOpenHomework: (pageId: string) => void;
 }) {
   const timeView = useTimeView();
   const cover = coverUrl?.trim();

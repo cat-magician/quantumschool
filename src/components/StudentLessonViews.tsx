@@ -91,7 +91,7 @@ export function StudentLessonPageView({
   pageId: string;
   onBack: () => void;
   backLabel?: string;
-  onOpenHomework?: (pageId: string) => void;
+  onOpenHomework: (pageId: string) => void;
 }) {
   const [page, setPage] = useState<LessonPage | null>(null);
   const [blocks, setBlocks] = useState<LessonPageBlock[]>([]);

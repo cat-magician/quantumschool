@@ -163,7 +163,10 @@ export default function HomeworkPagesTab({
     setLoading(false);
   };
 
-  useEffect(() => { loadList(); }, []);
+  const fromLink = Boolean(openPageId && onBack);
+  useEffect(() => {
+    if (!fromLink) void loadList();
+  }, [fromLink]);
 
   useEffect(() => {
     supabase
@@ -195,11 +198,12 @@ export default function HomeworkPagesTab({
       supabase.from('homework_page_blocks').select('*').eq('page_id', pageId),
     ]);
     setLoading(false);
-    if (pageRes.error) {
-      setLoadError(homeworkPageLoadError(pageRes.error.message));
+    if (pageRes.error || !pageRes.data || blocksRes.error) {
+      setLoadError(pageRes.error?.code === 'PGRST116'
+        ? 'Задание не найдено или недоступно'
+        : homeworkPageLoadError(pageRes.error?.message ?? blocksRes.error?.message) ?? 'Не удалось открыть задание');
       return;
     }
-    if (!pageRes.data) return;
     const page = pageRes.data;
     const opened: EditorState = {
       id: page.id,
@@ -452,6 +456,28 @@ export default function HomeworkPagesTab({
     });
   };
 
+  const backButton = (
+    <button
+      type="button"
+      onClick={closeEditor}
+      className="inline-flex items-center gap-2 min-h-11 -my-3 pr-3 text-sm text-slate-400 hover:text-white transition-colors"
+    >
+      <ArrowLeft className="w-4 h-4" />
+      {backLabel}
+    </button>
+  );
+
+  if (fromLink && !editor) {
+    return (
+      <div className="space-y-6 max-w-3xl">
+        {backButton}
+        {loadError
+          ? <p role="alert" className="text-sm text-rose-400">{loadError}</p>
+          : <Loader2 aria-label="Загружаем задание" className="mx-auto w-8 h-8 text-blue-400 animate-spin" />}
+      </div>
+    );
+  }
+
   if (editor) {
     const previewBlocks: HomeworkPageBlock[] = editor.blocks.map((b, i) => ({
       id: b.id,
@@ -461,17 +487,6 @@ export default function HomeworkPagesTab({
       content: b.content,
       created_at: '',
     }));
-
-    const backButton = (
-      <button
-        type="button"
-        onClick={closeEditor}
-        className="inline-flex items-center gap-2 min-h-11 -my-3 pr-3 text-sm text-slate-400 hover:text-white transition-colors"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        {backLabel}
-      </button>
-    );
 
     const messageLine = message && (
       <p className={`text-sm ${message.includes('Не') || message.includes('не настроены') ? 'text-rose-400' : 'text-emerald-400'}`}>
